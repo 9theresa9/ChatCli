@@ -217,7 +217,7 @@ with tempfile.TemporaryDirectory() as root:
             app.send("/chats\r")
             app.expect_exact("Unlock private history")
             app.send("local test passphrase\r")
-            rendered("Select with /chats N")
+            rendered("Saved contacts")
             app.send("/chats 1\r")
             rendered("Selected #")
             app.send("下次再见\r")

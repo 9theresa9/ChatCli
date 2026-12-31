@@ -116,6 +116,9 @@ func (m *model) refreshInbox() {
 		return
 	}
 	m.revision = rev
+	if m.contactPage == contactList && m.easy != nil {
+		m.updateContacts()
+	}
 	rows, e := m.History(0, 50)
 	m.transcript = directLines(rows, m.plain)
 	if e != nil {
@@ -129,7 +132,12 @@ func (m *model) showContacts() {
 	m.history = nil
 	m.overlay = ""
 	m.refreshInbox()
-	m.add(m.command("/chats"))
+	m.contactIndex = 0
+	if m.easy != nil {
+		m.list = m.Chats()
+	} else {
+		m.add(m.command("/chats"))
+	}
 }
 
 type contactPage uint8
@@ -154,6 +162,10 @@ func (m *model) inboxCommand(line string) bool {
 	result, handled := m.privateCommand(line)
 	if !handled {
 		return false
+	}
+	if m.easy != nil && m.contactPage == contactList && m.Focus() == "" {
+		m.overlay = result
+		return true
 	}
 	if contact && m.Focus() != "" {
 		m.contactPage = contactThread

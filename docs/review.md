@@ -4,7 +4,7 @@
 
 ## 私聊输入与落盘
 
-- `ui/terminal.go` 中 `Run` 持有后台客户端。选 Wi-Fi 后只在选定网卡发现，Esc 保留收件，首页 `/lock` 或退出调用 `Client.Close`。单独打开 `/chats` 使用回环地址。模拟身份不写私聊库。
+- `ui/terminal.go` 中 `Run` 持有后台客户端。选 Wi-Fi 后只在选定网卡发现，Esc 保留收件，首页 `/lock` 或退出调用 `Client.Close`。首页 Private chat 和 `/chats` 经 `Config.ContactsOnly` 在回环地址打开已有私聊库，复用已开启的后台会话。模拟身份不写私聊库。
 - `ui/inbox.go` 的 `privateCommand` 固定最后一次列出的设备 ID，避免排序变化选错人。`chat/client.go` 的 `Send` 捕获当前目标、名字、随机 ID 与发送时间。`chat/private.go` 的 `persist` 在同一事务写密文引用、按方向及设备隔离的去重键、队列位置及计数。重复 ID 必须对应相同内容。
 - `history/archive.go` 的 `Store.Update` 在 bbolt 提交前同步并关闭分片。目录按本地首次写入日期分类，文字按约 16 MiB 分片。事务失败不会发布新引用，可能留下无引用密文。重开后发现尾部多出字节会另开分片，短文件会报错。目录暴露日期、方向、类别、大小和访问痕迹。备份要同时保留索引库和 data，不能只拷贝数据库。
 
@@ -43,3 +43,11 @@ python3 docs/restore_smoke.py ../chatcli ../old-chatcli
 CHATCLI_MILLION=1 go test -p 1 -timeout 15m -count=1 -v -run TestMillion ./internal/chat ./internal/history
 CHATCLI_BENCH_BINARY="$(realpath ../chatcli)" go test -count=1 -v -run TestHistoryTiming ./internal/chat
 ```
+
+### 离线联系人
+
+`ui/contacts.go` 中 `contactsKey` 按屏幕上的设备 ID 调用 `Client.SelectPeer`，由会话层检查是否已验证。打开列表时按最近会话排序，列表停留期间只按 ID 更新状态，避免新消息改变回车的对象。名单从本机解锁后的 `Client.Chats` 读取，不依赖发现广播。
+
+按 F2 选定网卡后，`Client.EnableWiFi` 在原会话上启用监听和发现。只有二者都成功才替换回环监听，失败保留待发队列。不会为了重连缓存口令。`Client.reconnect` 仍检查设备身份，按原有收件、去重和回执流程确认送达。
+
+执行 `python3 docs/offline_smoke.py ../chatcli` 复测首页、离线发送和重启。运行 `go test -race ./internal/chat -run TestContactsOfflineRestart` 验证双端从回环监听切换至回环发现、重启和补发。跨机 Wi-Fi 另测。

@@ -45,6 +45,11 @@ func Adapters(multicast bool) ([]Adapter, error) {
 	return out, partial
 }
 
+// IsLAN distinguishes an enumerated LAN adapter from loopback test discovery.
+func (a Adapter) IsLAN() bool {
+	return a.Interface.Index > 0 && Private4(a.IP) && a.prefix != nil && a.prefix.Contains(a.IP)
+}
+
 func (a Adapter) Accepts(ip net.IP) bool {
 	if a.prefix == nil {
 		return ip.Equal(net.IPv4(127, 0, 0, 1))

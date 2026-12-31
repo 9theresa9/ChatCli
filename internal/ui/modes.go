@@ -14,9 +14,9 @@ type chatMode struct {
 }
 
 var modes = []chatMode{
-	{"Private chat", "/wifi",
-		[2]string{"Private chat connects two people on the same Wi-Fi.", "Unlock encrypted history with your local passphrase."},
-		[2]string{"Two people on the same Wi-Fi.", "Encrypted local history."}},
+	{"Private chat", "/chats",
+		[2]string{"Open saved chats, even when friends are offline.", "Enable Wi-Fi to deliver messages or pair a new device."},
+		[2]string{"Message offline friends.", "Wi-Fi for delivery or pairing."}},
 	{"Group room", "/room",
 		[2]string{"Group rooms keep encrypted chat history on this device.", "Unlock your room with your passphrase."},
 		[2]string{"Encrypted local history.", "Unlock with a passphrase."}},

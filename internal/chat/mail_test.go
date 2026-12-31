@@ -2,6 +2,7 @@ package chat
 
 import (
 	"encoding/json"
+	"github.com/9theresa9/ChatCli/internal/network"
 	"os"
 	"strings"
 	"testing"
@@ -268,5 +269,66 @@ func TestMailPaletteCompatibility(t *testing.T) {
 	m.Text = "\x1b[31m"
 	if validMail(m) {
 		t.Fatal("ANSI accepted")
+	}
+}
+
+// Switch two offline contact sessions to real loopback discovery. This tests
+// reconnect and encrypted delivery without selecting a LAN interface.
+func TestContactsOfflineRestart(t *testing.T) {
+	da, db := t.TempDir(), t.TempDir()
+	a, b := mailNode(t, da, "Alice"), mailNode(t, db, "Bob")
+	linkMail(t, a, b)
+	aid, bid := a.Self(), b.Self()
+	a.Close()
+	b.Close()
+	open := func(dir string) *Client {
+		c, err := Open(Config{ContactsOnly: true, Dir: dir, Pass: []byte("synthetic pass"), Color: 7})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(c.Close)
+		if c.radar != nil || c.LAN() || len(c.Chats()) != 1 || c.Chats()[0].Online || c.EnableWiFi(network.Adapter{}) == nil {
+			t.Fatal("implicit discovery")
+		}
+		return c
+	}
+	a = open(da)
+	if !a.SelectPeer(bid) || a.Send("offline after restart") != "" {
+		t.Fatal("queue")
+	}
+	before := a.Recent(1)[0]
+	if before.State != "Pending" {
+		t.Fatal(before.State)
+	}
+	a.Close()
+	a, b = open(da), open(db)
+	if !a.SelectPeer(bid) || a.Recent(1)[0] != before || !a.SetColor(4) {
+		t.Fatal("lost pending")
+	}
+	for _, c := range []*Client{a, b} {
+		if err := c.startDiscovery(network.Adapter{}, "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventuallyRoom(t, func() bool { return a.Recent(1)[0].State == "Delivered" })
+	if b.Focus() != "" || b.Chats()[0].Unread != 1 {
+		t.Fatal("background read")
+	}
+	a.Close()
+	b.Close()
+	a, b = open(da), open(db)
+	for _, c := range []*Client{a, b} {
+		if err := c.startDiscovery(network.Adapter{}, "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventuallyRoom(t, func() bool { return b.Chats()[0].Online })
+	if !a.SelectPeer(bid) || a.Send("next") != "" || !b.SelectPeer(aid) {
+		t.Fatal("reconnect")
+	}
+	eventuallyRoom(t, func() bool { return len(b.Recent(10)) >= 2 })
+	rows := b.Recent(10)
+	if len(rows) != 2 || rows[0].ID != before.ID || rows[0].Color != 7 || rows[0].At != before.At || rows[1].Text != "next" {
+		t.Fatal("duplicate or changed message")
 	}
 }

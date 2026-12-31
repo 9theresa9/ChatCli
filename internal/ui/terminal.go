@@ -94,14 +94,19 @@ func Run(o Options) error {
 
 func run(o Options, l *launch) error {
 
-	cfg := chat.Config{Color: loadLook(o.Dir).tint(), Name: loadName(o.Dir), Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice == 1 || l.choice == 2, Simulation: l.choice == 2, Adapter: l.selected}
+	cfg := chat.Config{ContactsOnly: l.choice == 5, Color: loadLook(o.Dir).tint(), Name: loadName(o.Dir), Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice == 1 || l.choice == 2, Simulation: l.choice == 2, Adapter: l.selected}
 	if l.choice == 1 {
 		cfg.LAN = l.selected.IP.String()
 	}
 	var n *chat.Client
 	var err error
-	if l.choice == 5 && l.background != nil {
+	if (l.choice == 5 || l.choice == 1) && l.background != nil {
 		n = l.background
+		if l.choice == 1 && !n.LAN() {
+			if err := n.EnableWiFi(l.selected); err != nil {
+				return err
+			}
+		}
 	} else {
 		if !cfg.Simulation {
 			if l.background != nil {
@@ -127,7 +132,7 @@ func run(o Options, l *launch) error {
 		return u.lines()
 	}
 	m := &model{console: u, animate: !o.Still && !o.Plain, height: 24, width: 80}
-	if l.choice == 5 {
+	if l.choice == 5 || l.choice == 1 && len(n.Chats()) > 0 {
 		m.easy = &guidedUI{stage: chatting}
 		m.showContacts()
 	} else if cfg.Guided {
@@ -167,15 +172,17 @@ func (u *console) lines() error {
 }
 
 type model struct {
-	stop        chan struct{}
-	transcript  string
-	revision    uint64
-	contactPage contactPage
-	fromBrowse  bool
-	pathMode    bool
-	overlay     string
-	easy        *guidedUI
-	back        bool
+	stop         chan struct{}
+	transcript   string
+	revision     uint64
+	contactPage  contactPage
+	contactIndex int
+	picker       *launch
+	fromBrowse   bool
+	pathMode     bool
+	overlay      string
+	easy         *guidedUI
+	back         bool
 	*console
 	animate        bool
 	height, width  int
@@ -269,6 +276,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.wait
 	case tea.PasteMsg:
+		if m.picker != nil {
+			return m, nil
+		}
 		if m.easy == nil || m.easy.stage == chatting {
 			m.insert(strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(v.Content))
 		}
@@ -276,11 +286,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.String() == "ctrl+c" || v.String() == "ctrl+d" {
 			return m, tea.Quit
 		}
+		if m.picker != nil {
+			m.adapterKey(v)
+			return m, nil
+		}
 		if m.easy == nil || m.easy.stage == chatting {
 			if m.pathMode {
 				return m, m.pathKey(v, m.Transfers())
 			}
+			if m.easy != nil && m.Persistent() && m.contactsKey(v) {
+				return m, nil
+			}
 			if name, handled := m.slash(v, m.actions()); handled {
+				if name == "/wifi" && m.easy != nil && m.Persistent() {
+					m.openWiFi()
+					return m, nil
+				}
 				if m.inboxCommand(name) {
 					return m, nil
 				}
@@ -366,6 +387,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) View() tea.View {
+	if m.picker != nil {
+		view := *m.picker
+		view.width, view.height = m.width, m.height
+		return view.View()
+	}
+	if m.easy != nil && m.contactPage == contactList {
+		return m.contactsView()
+	}
 	if m.easy != nil && m.easy.stage != chatting {
 		return screen(m.panel(), m.easy.stage == browse)
 	}
@@ -378,13 +407,26 @@ func (m *model) View() tea.View {
 		if id := m.Focus(); id != "" && m.Current() == nil {
 			state += " #" + suffix(id)
 		}
+		if m.contactPage == contactThread {
+			id := m.Focus()
+			for _, p := range m.list {
+				if p.ID == id {
+					state = ansi.Truncate(p.Name, max(4, m.width-23), "...") + "  " + state
+					break
+				}
+			}
+		}
 		title = state + "   " + inboxStatus(m.Client)
 	} else if m.easy != nil {
 		title = "  " + m.doll(m.easy.selected.Color) + "  " + chat.Nickname(m.easy.selected.ID) + "    " + paint(m.plain, sky, "Connected")
 	}
 	width := max(1, m.width-1)
 	rows := strings.Split(ansi.Hardwrap(m.transcript+"\n"+strings.Join(m.history, "\n"), width, true), "\n")
-	return m.commandView(title, m.fileRows(rows, m.Transfers()), m.actions(), "Esc Back   Enter to send   // Send a slash")
+	status := "Esc Back   Enter to send   // Send a slash"
+	if m.easy != nil && m.Persistent() && !m.LAN() {
+		status = "Esc Back   F2 Enable Wi-Fi   Local only - messages queue until connected"
+	}
+	return m.commandView(title, m.fileRows(rows, m.Transfers()), m.actions(), status)
 }
 func (m *model) insert(text string) {
 	if !textsafe.Printable(text, network.MaxText) || len(string(m.input))+len(text) > network.MaxText {

@@ -23,11 +23,15 @@ type Config struct {
 	Dir, LAN           string
 	Port               int
 	Guided, Simulation bool
+	ContactsOnly       bool
 	Adapter            network.Adapter
 }
 
 func Open(cfg Config) (*Client, error) {
 	dir, lan, port, guided := cfg.Dir, cfg.LAN, cfg.Port, cfg.Guided
+	if cfg.ContactsOnly && (lan != "" || guided || cfg.Simulation) {
+		return nil, fmt.Errorf("contacts require a local private session")
+	}
 	ip := "127.0.0.1"
 	if lan != "" {
 		a := net.ParseIP(lan)
@@ -56,7 +60,7 @@ func Open(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
-	n := &Client{dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, guided: guided, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16), done: make(chan struct{})}
+	n := &Client{dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16), done: make(chan struct{})}
 
 	if !cfg.Simulation {
 		n.vault, err = openPrivate(dir, n.Self(), cfg.Pass)
@@ -151,12 +155,12 @@ type Client struct {
 func (n *Client) current() *session { n.mu.Lock(); defer n.mu.Unlock(); return n.active }
 func (n *Client) Close()            { n.closeOnce.Do(n.shutdown) }
 func (n *Client) shutdown() {
+	n.mu.Lock()
 	close(n.done)
 	if n.radar != nil {
 		n.radar.Close()
 	}
 	n.ln.Close()
-	n.mu.Lock()
 	for _, s := range n.sessions {
 		s.Close()
 	}

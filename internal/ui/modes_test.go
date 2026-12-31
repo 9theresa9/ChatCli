@@ -31,7 +31,7 @@ func TestModePicker(t *testing.T) {
 						t.Fatal("width", line)
 					}
 				}
-				for _, item := range []string{"Private chat", "Group room", "Local test", "/wifi", "/room", "/local"} {
+				for _, item := range []string{"Private chat", "Group room", "Local test", "/chats", "/room", "/local"} {
 					if !strings.Contains(s, item) {
 						t.Fatal(item)
 					}
@@ -57,17 +57,13 @@ func TestConfirmMode(t *testing.T) {
 	for _, tc := range []struct {
 		arrow  rune
 		choice int
-	}{{0, 1}, {tea.KeyDown, 4}, {tea.KeyUp, 2}} {
+	}{{0, 5}, {tea.KeyDown, 4}, {tea.KeyUp, 2}} {
 		l := &launch{}
 		if tc.arrow != 0 {
 			l.Update(tea.KeyPressMsg{Code: tc.arrow})
 		}
 		_, cmd := l.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		if tc.choice == 1 {
-			if l.options == nil || cmd != nil {
-				t.Fatal("must choose adapter")
-			}
-		} else if cmd == nil || l.choice != tc.choice {
+		if cmd == nil || l.choice != tc.choice || l.options != nil {
 			t.Fatal(tc)
 		}
 	}

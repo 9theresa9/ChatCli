@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"fmt"
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/transfer"
@@ -204,4 +205,42 @@ func (n *Client) SetName(name string) {
 	n.mu.Lock()
 	n.name = name
 	n.mu.Unlock()
+}
+
+// EnableWiFi upgrades an unlocked contacts session without retaining the
+// passphrase. Only the UI owner can change the listener. An active connection
+// prevents the switch, and failure leaves the original listener intact.
+func (n *Client) EnableWiFi(a network.Adapter) error {
+	if !a.IsLAN() {
+		return fmt.Errorf("Choose a local network adapter")
+	}
+	return n.startDiscovery(a, a.IP.String())
+}
+func (n *Client) startDiscovery(a network.Adapter, ip string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.guided || n.vault == nil || n.lan || n.radar != nil || len(n.slots) != 0 {
+		return fmt.Errorf("Cannot change networks while busy")
+	}
+	select {
+	case <-n.done:
+		return denied
+	default:
+	}
+	ln, e := network.Listen(ip, n.port)
+	if e != nil {
+		return fmt.Errorf("Cannot listen on this adapter. Choose another network.")
+	}
+	radar, e := network.Discover(a, n.Self(), ln.Addr().(*net.TCPAddr).Port, n.Snapshot().Color)
+	if e != nil {
+		ln.Close()
+		return fmt.Errorf("Wi-Fi discovery failed. Check this adapter.")
+	}
+	old := n.ln
+	n.ln, n.radar, n.adapter, n.lan = ln, radar, a, a.IP != nil
+	old.Close()
+	n.workers.Add(1)
+	go n.reconnect()
+	go n.accept(ln, n.lan)
+	return nil
 }

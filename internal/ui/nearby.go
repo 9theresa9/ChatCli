@@ -22,6 +22,7 @@ const (
 )
 
 type guidedUI struct {
+	returnToList       bool
 	stage              step
 	devices            []network.Candidate
 	selected           network.Candidate
@@ -41,6 +42,9 @@ func (m *model) scan(now time.Time) {
 	}
 	if s := m.Current(); s != nil {
 		g.stage = chatting
+		if m.Persistent() {
+			m.contactPage = contactThread
+		}
 		g.selected.ID, g.selected.Color = s.ID, s.Color
 		m.blink = false
 
@@ -88,6 +92,13 @@ func (m *model) choose(k tea.KeyPressMsg, now time.Time) tea.Cmd {
 			g.stage = verify
 			return nil
 		}
+		if g.stage == browse && g.returnToList {
+			g.stage = chatting
+			g.returnToList = false
+			m.clearDraft()
+			m.showContacts()
+			return nil
+		}
 		if g.stage == browse || g.stage == ended {
 			m.back = true
 			return tea.Quit
@@ -103,7 +114,8 @@ func (m *model) choose(k tea.KeyPressMsg, now time.Time) tea.Cmd {
 		if m.Persistent() && strings.EqualFold(k.String(), "c") {
 			g.stage = chatting
 			m.clearDraft()
-			m.fromBrowse = true
+			m.fromBrowse = !g.returnToList
+			g.returnToList = false
 			m.showContacts()
 			return nil
 		}
@@ -127,6 +139,7 @@ func (m *model) choose(k tea.KeyPressMsg, now time.Time) tea.Cmd {
 			}
 			g.selected = g.devices[i-1]
 			if m.Persistent() && m.SelectPeer(g.selected.ID) {
+				m.contactPage = contactThread
 				g.stage = chatting
 				m.refreshInbox()
 				return nil

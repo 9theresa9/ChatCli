@@ -26,7 +26,7 @@ func (u *roomUI) actions() []actionItem {
 }
 func (m *model) actions() []actionItem {
 	if m.console != nil && m.Client != nil && m.Persistent() {
-		base := chatActions
+		base := append([]actionItem{{"/wifi", "Enable Wi-Fi or pair"}}, chatActions...)
 		if m.easy == nil {
 			base = advancedActions
 		}

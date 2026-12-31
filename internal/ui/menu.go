@@ -132,6 +132,18 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		l.options = nil
 		l.digits = ""
 		l.notice = ""
+	case tea.KeyDown, tea.KeyUp:
+		if len(l.options) > 0 {
+			i, _ := strconv.Atoi(l.digits)
+			if k.Code == tea.KeyDown {
+				i = i%len(l.options) + 1
+			} else if i <= 1 {
+				i = len(l.options)
+			} else {
+				i--
+			}
+			l.digits = strconv.Itoa(i)
+		}
 	case tea.KeyBackspace:
 		if len(l.digits) > 0 {
 			l.digits = l.digits[:len(l.digits)-1]
@@ -181,6 +193,10 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	case "/name":
 		l.renaming = true
 	case "/wifi", "1":
+		if l.background != nil && l.background.LAN() {
+			l.choice = 1
+			break
+		}
 		items, err := network.Adapters(true)
 		l.options = append([]network.Adapter{}, items...)
 		if err != nil {
@@ -256,7 +272,7 @@ func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	}
 	_, cmd := a.launch.Update(msg)
-	if a.choice == 1 || a.choice == 3 || a.choice == 5 && a.background == nil {
+	if a.choice == 3 || (a.choice == 1 || a.choice == 5) && a.background == nil {
 		a.askPass(a.choice)
 		return a, nil
 	}

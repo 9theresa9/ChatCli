@@ -76,7 +76,7 @@ func (l *launch) View() tea.View {
 	case l.options != nil:
 		put(0, "  "+tint(sky, "Choose Wi-Fi adapter")+" Esc Back")
 		put(1, "  Your device ID, color and port will be visible on the LAN.")
-		put(2, "  Check the adapter name to avoid selecting a VPN.")
+		put(2, "  Up/Down or number, then Enter. Check for VPNs.")
 		for i, a := range l.options {
 			name := a.Interface.Name
 			if !textsafe.Printable(name, 80) {
