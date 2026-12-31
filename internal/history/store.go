@@ -4,6 +4,7 @@ package history
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -191,3 +192,28 @@ func (s *Store) Append(data []byte) error {
 	return err
 }
 func (s *Store) Close() error { clear(s.key); s.cache = nil; s.dir = directory{}; return s.db.Close() }
+
+// CheckPass validates an attachment without reopening the database or caching
+// a password. Copy the wrapped key first so Argon2 holds no database lock.
+func (s *Store) CheckPass(pass []byte) bool {
+	var h [88]byte
+	if err := s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(bucket))
+		if b == nil {
+			return ErrLocked
+		}
+		raw := b.Get([]byte("unlock"))
+		if len(raw) != len(h) {
+			return ErrLocked
+		}
+		copy(h[:], raw)
+		return nil
+	}); err != nil {
+		return false
+	}
+	wrap := derive(pass, h[:16])
+	defer clear(wrap)
+	key, e := open(wrap, "unlock", h[16:])
+	defer clear(key)
+	return e == nil && subtle.ConstantTimeCompare(key, s.key) == 1
+}

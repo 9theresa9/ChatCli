@@ -90,6 +90,9 @@ func (p *privatePrompt) view(l *launch) tea.View {
 		label = setupLabel
 	}
 	rows := strings.Split(ansi.Hardwrap(label, max(1, l.width-1), true), "\n")
+	if l.hosted {
+		rows = append(rows, strings.Split(ansi.Hardwrap("Private chat stays active after closing. /lock to lock. Run chatcli stop to shut down.", max(1, l.width-1), true), "\n")...)
+	}
 	if p.note != "" {
 		rows = append(rows, p.note)
 	}
@@ -129,6 +132,10 @@ func (a *launcher) passwordKey(msg tea.Msg) tea.Cmd {
 		}
 		switch k.Code {
 		case tea.KeyEsc:
+			if a.resume != nil {
+				p.wipe()
+				return tea.Quit
+			}
 			repeat := p.first != nil
 			p.wipe()
 			if repeat {
@@ -158,6 +165,16 @@ func (a *launcher) passwordKey(msg tea.Msg) tea.Cmd {
 				p.wipe()
 				p.note = "Passphrases differ. Retry."
 				return nil
+			}
+			if a.resume != nil {
+				ok := a.resume.Resume(p.input)
+				p.wipe()
+				if !ok {
+					p.note = "Wrong passphrase. Esc detaches."
+					return nil
+				}
+				a.choice = 5
+				return tea.Quit
 			}
 			a.pass = bytes.Clone(p.input)
 			a.choice = p.choice

@@ -2,27 +2,55 @@ package ui
 
 import (
 	"bufio"
-	tea "charm.land/bubbletea/v2"
 	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
 	"github.com/9theresa9/ChatCli/internal/chat"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
-	"os"
-	"slices"
-	"strings"
-	"time"
 )
 
+// Session is leased to one terminal at a time. Only private clients survive
+// detachment. The process owner calls Close after the lease ends.
+type Session struct {
+	private  *chat.Client
+	unlocked atomic.Bool
+}
+
+func (s *Session) Unlocked() bool { return s.unlocked.Load() }
+func (s *Session) set(c *chat.Client) {
+	if s != nil {
+		s.private = c
+		s.unlocked.Store(c != nil)
+	}
+}
+
+func (s *Session) Close() error {
+	if s.private == nil {
+		return nil
+	}
+	err := s.private.Shutdown()
+	s.set(nil)
+	return err
+}
+
 type Options struct {
+	session                      *Session
+	display                      func(tea.Model) error
 	Dir, LAN, Color              string
 	Port                         int
 	Plain, Still, Line, Advanced bool
 }
 
 func Run(o Options) error {
-	if err := o.detect(); err != nil {
+	if err := o.Detect(); err != nil {
 		return err
 	}
 	direct := o.Advanced || o.Line || o.LAN != ""
@@ -36,15 +64,47 @@ func Run(o Options) error {
 		}
 		return run(o, &launch{choice: 3, pass: pass})
 	}
+	return interact(o, direct)
+}
+func (s *Session) Attach(o Options, display func(tea.Model) error) error {
+	o.session = s
+	o.display = display
+	if s.private != nil {
+		gate := &launcher{launch: &launch{dir: o.Dir, plain: o.Plain, hosted: true}, resume: s.private}
+		gate.askPass(5)
+		gate.password.fresh = false
+		defer gate.password.wipe()
+		if err := display(gate); err != nil || gate.choice == 0 {
+			return err
+		}
+	}
+	return interact(o, false)
+}
+func (o Options) show(m tea.Model) error {
+	if o.display != nil {
+		return o.display(m)
+	}
+	_, err := tea.NewProgram(m, colors(o.Plain)).Run()
+	return err
+}
+func interact(o Options, direct bool) error {
 	var bg *chat.Client
+	if o.session != nil {
+		bg = o.session.private
+	}
 	defer func() {
-		if bg != nil {
+		if o.session != nil {
+			o.session.set(bg)
+			if bg != nil {
+				bg.Detach()
+			}
+		} else if bg != nil {
 			bg.Close()
 		}
 	}()
 	notice := ""
 	for {
-		l := &launch{background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
+		l := &launch{owner: o.session, hosted: o.session != nil, background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
 		notice = ""
 		app := &launcher{launch: l}
 		var initial *privatePrompt
@@ -53,7 +113,8 @@ func Run(o Options) error {
 			initial = app.password
 			direct = false
 		}
-		_, err := tea.NewProgram(app, colors(o.Plain)).Run()
+		err := o.show(app)
+		bg = l.background
 		if app.password != nil {
 			app.password.wipe()
 		}
@@ -69,7 +130,6 @@ func Run(o Options) error {
 		if l.choice == 0 {
 			return nil
 		}
-		bg = l.background
 		if initial == nil || app.password != initial {
 			o.LAN = ""
 			o.Line = false
@@ -94,13 +154,13 @@ func Run(o Options) error {
 
 func run(o Options, l *launch) error {
 
-	cfg := chat.Config{ContactsOnly: l.choice == 5, Color: loadLook(o.Dir).tint(), Name: loadName(o.Dir), Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice == 1 || l.choice == 2, Simulation: l.choice == 2, Adapter: l.selected}
+	cfg := chat.Config{Background: o.session != nil, ContactsOnly: l.choice == 5, Color: loadLook(o.Dir).tint(), Name: loadName(o.Dir), Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice == 1 || l.choice == 2, Simulation: l.choice == 2, Adapter: l.selected}
 	if l.choice == 1 {
 		cfg.LAN = l.selected.IP.String()
 	}
 	var n *chat.Client
 	var err error
-	if (l.choice == 5 || l.choice == 1) && l.background != nil {
+	if l.background != nil && (l.choice == 1 || l.choice == 5 || l.choice == 3 && !l.background.Guided()) {
 		n = l.background
 		if l.choice == 1 && !n.LAN() {
 			if err := n.EnableWiFi(l.selected); err != nil {
@@ -112,6 +172,7 @@ func run(o Options, l *launch) error {
 			if l.background != nil {
 				l.background.Close()
 				l.background = nil
+				o.session.set(nil)
 			}
 			cfg.Pass = l.pass
 		}
@@ -124,10 +185,13 @@ func run(o Options, l *launch) error {
 	if l.choice == 1 || l.choice == 5 {
 		l.background = n
 		n.SelectPeer("")
+	} else if o.session != nil && l.choice == 3 {
+		l.background = n
 	} else {
 		defer n.Close()
 	}
-	u := &console{dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
+	o.session.set(l.background)
+	u := &console{hosted: o.session != nil, dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
 	if o.Line {
 		return u.lines()
 	}
@@ -143,7 +207,14 @@ func run(o Options, l *launch) error {
 	}
 	m.stop = make(chan struct{})
 	defer close(m.stop)
-	_, err = tea.NewProgram(m, colors(o.Plain)).Run()
+	err = o.show(m)
+	if m.lock {
+		if e := n.Shutdown(); e != nil {
+			err = e
+		}
+		o.session.set(nil)
+		l.background = nil
+	}
 	l.back = m.back
 	return err
 }
@@ -183,7 +254,7 @@ type model struct {
 	pathMode     bool
 	overlay      string
 	easy         *guidedUI
-	back         bool
+	back, lock   bool
 	*console
 	animate        bool
 	height, width  int
@@ -311,6 +382,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				switch name {
 				case "":
+					return m, nil
+				case "/lock":
+					if m.Persistent() {
+						m.lock = true
+						m.back = true
+						return m, tea.Quit
+					}
 					return m, nil
 				case "/home":
 					m.back = true

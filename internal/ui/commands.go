@@ -12,8 +12,9 @@ import (
 )
 
 type console struct {
-	dir  string
-	list []chat.Conversation
+	hosted bool
+	dir    string
+	list   []chat.Conversation
 	*chat.Client
 	plain, blink bool
 	name         string

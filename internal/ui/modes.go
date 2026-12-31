@@ -115,6 +115,15 @@ func (l *launch) modeView(w, h, i int, display string) tea.View {
 			put(line-1, "  "+inboxStatus(l.background))
 		}
 	}
+	if l.hosted {
+		if w >= 76 {
+			keys += "   Background: chatcli stop"
+		} else if line > 0 && w < 58 {
+			put(line-1, "  Background: chatcli stop")
+		} else {
+			keys += "   chatcli stop"
+		}
+	}
 	put(line, " "+accent(strings.Repeat(bar, max(0, w-3))))
 	put(question, "  "+accent("How would you like to chat?"))
 	mode := modes[l.mode]

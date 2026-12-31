@@ -24,6 +24,7 @@ type Config struct {
 	Port               int
 	Guided, Simulation bool
 	ContactsOnly       bool
+	Background         bool
 	Adapter            network.Adapter
 }
 
@@ -64,7 +65,7 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	if err != nil {
 		return nil, fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
-	n := &Client{dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16), done: make(chan struct{})}
+	n := &Client{dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, background: cfg.Background, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16), done: make(chan struct{})}
 
 	if !cfg.Simulation {
 		n.vault, err = openPrivate(dir, n.Self(), cfg.Pass)
@@ -148,6 +149,8 @@ type Client struct {
 	boxes            map[string]*transfer.Hub
 	revision         atomic.Uint64
 	closeOnce        sync.Once
+	closeErr         error
+	background       bool
 	vault            *history.Store
 	workers          sync.WaitGroup
 	Files            *transfer.Hub
@@ -183,12 +186,17 @@ func (n *Client) shutdown() {
 	n.mu.Unlock()
 	n.workers.Wait()
 	if n.vault != nil {
-		n.vault.Close()
+		n.closeErr = n.vault.Close()
 	}
 }
 
+// Shutdown waits for the private store and reports final close failures.
+func (n *Client) Shutdown() error { n.Close(); return n.closeErr }
+
 func (n *Client) emit(e Event) {
-	if n.guided && n.vault != nil {
+	// Detached sessions have no event consumer. Durable messages and receipts
+	// already live in the encrypted store, so only transient notices may drop.
+	if (n.guided || n.background) && n.vault != nil {
 		select {
 		case n.events <- e:
 		default:
@@ -410,5 +418,21 @@ func (n *Client) Send(line string) string {
 		return ""
 	default:
 		return "Queue full"
+	}
+}
+
+// Resume is called by the exclusive terminal owner before exposing any data.
+func (n *Client) Resume(pass []byte) bool { return n.vault != nil && n.vault.CheckPass(pass) }
+func (n *Client) Guided() bool            { return n.guided }
+func (n *Client) Detach() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.permit = network.Candidate{}
+	for _, box := range n.boxes {
+		box.CancelPreview()
+	}
+	if n.guided {
+		n.active = nil
+		n.focus = ""
 	}
 }

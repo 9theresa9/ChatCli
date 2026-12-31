@@ -11,6 +11,8 @@ import (
 )
 
 type launch struct {
+	owner                *Session
+	hosted               bool
 	pass                 []byte
 	background           *chat.Client
 	editor               model
@@ -188,6 +190,7 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 		if l.background != nil {
 			l.background.Close()
 			l.background = nil
+			l.owner.set(nil)
 		}
 		l.notice = "Private history locked."
 	case "/name":
@@ -227,6 +230,7 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 // Keep the terminal reader alive across home/room transitions. The launcher
 // owns the child lifetime, including exits triggered by the terminal.
 type launcher struct {
+	resume *chat.Client
 	*launch
 	child    *roomUI
 	password *privatePrompt
@@ -272,6 +276,10 @@ func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	}
 	_, cmd := a.launch.Update(msg)
+	if a.background != nil && !a.background.Guided() && (a.choice == 3 || a.choice == 5 || a.choice == 1) {
+		a.choice = 3
+		return a, tea.Quit
+	}
 	if a.choice == 3 || (a.choice == 1 || a.choice == 5) && a.background == nil {
 		a.askPass(a.choice)
 		return a, nil
@@ -281,6 +289,6 @@ func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	a.choice = 0
 	a.prompt = false
-	a.child = &roomUI{dir: a.dir, fresh: !chat.HasRoom(a.dir), editor: model{console: &console{name: a.companion, plain: a.plain}, width: max(1, a.width), height: max(1, a.height)}}
+	a.child = &roomUI{dir: a.dir, fresh: !chat.HasRoom(a.dir), editor: model{console: &console{hosted: a.hosted, name: a.companion, plain: a.plain}, width: max(1, a.width), height: max(1, a.height)}}
 	return a, a.child.Init()
 }

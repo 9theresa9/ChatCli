@@ -4,6 +4,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/9theresa9/ChatCli/internal/transfer"
 	"github.com/charmbracelet/x/ansi"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -33,6 +34,10 @@ type fileRead struct{}
 
 func (m *model) prepare(files *transfer.Hub, path string) tea.Cmd {
 	m.overlay = ""
+	if m.console != nil && m.hosted && !filepath.IsAbs(strings.Trim(strings.TrimSpace(path), "\"'")) {
+		m.overlay = "Use an absolute file path in background mode."
+		return nil
+	}
 	work, err := files.Prepare(path)
 	if err != nil {
 		m.overlay = err.Error()

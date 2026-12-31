@@ -1,10 +1,17 @@
 # Go 审阅导航
 
-路径相对 `internal/`。主入口仍是根目录 `main.go`。先读下面四条链路，再按需要进入具体协议。
+路径相对 `internal/`。主入口仍是根目录 `main.go`。可先按入口定位会话归属，再查看消息、群聊与文件的事务。
+
+## 后台与终端
+
+- `desktop/command.go` 的 `Run` 解析配置根目录；`connect` 只在本机端点不存在时启动同一程序。进程工作目录固定在用户数据目录。Windows 使用当前用户 SID 的本机管道和进程令牌校验。Linux 使用个人目录里的 FIFO 和内核记录锁。端点检查失败就停止，不尝试 TCP。
+- `desktop/service.go` 的 `handle` 用独占锁保护交互窗口。控制请求可并发，状态只读原子标记。`desktop/display.go` 的 `terminal` 独占真实终端；后台的 `page` 只处理事件和输出画面，连接断开取消本次显示。检查尺寸、粘贴、光标和切页时先看 `display.show`。
+- `ui.Session.Attach` 重新附着时先走口令页。`history.Store.CheckPass` 复制密钥封装后退出读事务，再运行原 Argon2id 和认证解密。通过前不创建带联系人和聊天内容的页面。没有自动标已读。
+- `chat.Client.Detach` 取消未完成的配对授权和未确认附件预览，保留私聊连接和持久队列。退出界面时群和模拟会话由当前 UI 关闭。停机时服务取消窗口，等待独占锁，再调用 `Session.Close`、`Client.Shutdown`，关闭私聊库后才确认。锁定后不保留私聊客户端引用。
 
 ## 私聊输入与落盘
 
-- `ui/terminal.go` 中 `Run` 持有后台客户端。选 Wi-Fi 后只在选定网卡发现，Esc 保留收件，首页 `/lock` 或退出调用 `Client.Close`。首页 Private chat 和 `/chats` 经 `Config.ContactsOnly` 在回环地址打开已有私聊库，复用已开启的后台会话。模拟身份不写私聊库。
+- `ui/terminal.go` 中 `Session` 持有后台客户端。选 Wi-Fi 后只在选定网卡发现，Esc 保留收件，首页 `/lock` 关闭私聊。首页 Private chat 和 `/chats` 经 `Config.ContactsOnly` 在回环地址打开已有私聊库，复用已开启的后台会话。模拟身份不写私聊库。
 - `ui/inbox.go` 的 `privateCommand` 固定最后一次列出的设备 ID，避免排序变化选错人。`chat/client.go` 的 `Send` 捕获当前目标、名字、随机 ID 与发送时间。`chat/private.go` 的 `persist` 在同一事务写密文引用、按方向及设备隔离的去重键、队列位置及计数。重复 ID 必须对应相同内容。
 - `history/archive.go` 的 `Store.Update` 在 bbolt 提交前同步并关闭分片。目录按本地首次写入日期分类，文字按约 16 MiB 分片。事务失败不会发布新引用，可能留下无引用密文。重开后发现尾部多出字节会另开分片，短文件会报错。目录暴露日期、方向、类别、大小和访问痕迹。备份要同时保留索引库和 data，不能只拷贝数据库。
 

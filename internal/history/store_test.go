@@ -98,3 +98,18 @@ func TestRecovery(t *testing.T) {
 	}
 	s.Close()
 }
+
+func TestCheckPassWhileUnlocked(t *testing.T) {
+	pass := []byte("synthetic-password")
+	s, e := Create(filepath.Join(t.TempDir(), "test.db"), pass, []byte("meta"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if s.CheckPass([]byte("incorrect")) || !s.CheckPass(pass) {
+		t.Fatal("reattach gate")
+	}
+	if e := s.Append([]byte("still open")); e != nil {
+		t.Fatal(e)
+	}
+}

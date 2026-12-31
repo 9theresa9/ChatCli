@@ -14,7 +14,7 @@ func useColor(tty, vt, noColor, plain bool, mode string) bool {
 	}
 	return mode == "always" || tty && vt && !noColor
 }
-func (o *Options) detect() error {
+func (o *Options) Detect() error {
 	switch o.Color {
 	case "", "auto", "always", "never":
 	default:
