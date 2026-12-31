@@ -31,6 +31,7 @@ type directMessage struct {
 	At             int64
 }
 type directRef struct {
+	Until int64 `json:",omitempty"`
 	Ref   history.Ref
 	Sent  bool
 	State string
@@ -44,9 +45,10 @@ type directLog struct {
 }
 type DirectRow struct {
 	directMessage
-	Number int
-	Sent   bool
-	State  string
+	QueuedUntil int64
+	Number      int
+	Sent        bool
+	State       string
 }
 
 func randomID() string { var id [16]byte; rand.Read(id[:]); return hex.EncodeToString(id[:]) }
@@ -86,6 +88,12 @@ func readDirect(tx *history.Tx, id string, pos int) (DirectRow, error) {
 	}
 	defer clear(raw)
 	row := DirectRow{Number: pos, Sent: ref.Sent, State: ref.State}
+	if row.State == "Queued" {
+		row.QueuedUntil = ref.Until
+	}
+	if row.State == "Queued" && ref.Until <= time.Now().Unix() {
+		row.State = "Pending"
+	}
 	if json.Unmarshal(raw, &row.directMessage) != nil {
 		return DirectRow{}, history.ErrLocked
 	}

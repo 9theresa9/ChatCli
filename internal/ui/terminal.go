@@ -175,6 +175,7 @@ type model struct {
 	stop         chan struct{}
 	transcript   string
 	revision     uint64
+	nextExpiry   int64
 	contactPage  contactPage
 	contactIndex int
 	picker       *launch
@@ -425,6 +426,11 @@ func (m *model) View() tea.View {
 	status := "Esc Back   Enter to send   // Send a slash"
 	if m.easy != nil && m.Persistent() && !m.LAN() {
 		status = "Esc Back   F2 Enable Wi-Fi   Local only - messages queue until connected"
+		if note := m.MailboxHint(); note != "" {
+			status = "Esc Back   F2 Enable Wi-Fi   " + note
+		}
+	} else if m.WiFiPaused() {
+		status = "Esc Back   Wi-Fi paused. /home then /lock to reset."
 	}
 	return m.commandView(title, m.fileRows(rows, m.Transfers()), m.actions(), status)
 }

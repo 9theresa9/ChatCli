@@ -113,11 +113,11 @@ with tempfile.TemporaryDirectory() as root:
             read("Online")
         see("Disconnected")
         send("离线内容")
-        see("queued")
+        see("saved")
         send('/send "' + str(src) + '"')
         see("/confirm")
         send("/confirm")
-        see("Queued:")
+        see("Pending:")
         src.unlink()
     with device(first) as (_, _, send, see), device(second) as (_, addr, reply, read):
         send("/chats")

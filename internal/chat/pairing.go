@@ -55,6 +55,9 @@ func (n *Client) CancelPair() bool {
 
 func (n *Client) approvedLocked(id string) bool {
 	if n.guided {
+		if n.radar.Paused() {
+			return false
+		}
 		return n.known[id] || id != "" && n.permit.ID == id && n.permit.Valid(time.Now())
 	}
 	_, ok := n.Snapshot().Friends[id]

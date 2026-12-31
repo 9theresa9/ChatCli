@@ -138,7 +138,12 @@ func (n *Client) reconnect() {
 		case <-n.done:
 			return
 		case now := <-tick.C:
-			nearby, _ := n.radar.List(now)
+			nearby, failed := n.radar.List(now)
+			if failed && n.radar.Paused() {
+				n.pauseWiFi()
+				n.emit(Event{Kind: Notice, Text: "Wi-Fi paused. Lock and choose the network again."})
+				return
+			}
 			for _, c := range nearby {
 				if n.Self() >= c.ID || !c.Valid(now) {
 					continue
@@ -148,7 +153,7 @@ func (n *Client) reconnect() {
 					continue
 				}
 				n.mu.Lock()
-				if n.known[c.ID] && n.sessions[c.ID] == nil && !n.dialing[c.ID] {
+				if !n.radar.Paused() && n.known[c.ID] && n.sessions[c.ID] == nil && !n.dialing[c.ID] {
 					select {
 					case n.slots <- struct{}{}:
 						n.dialing[c.ID] = true
@@ -169,10 +174,15 @@ func (n *Client) forgetPrivate(id string) error {
 	if n.vault == nil {
 		return nil
 	}
+	n.office.mu.Lock()
+	defer n.office.mu.Unlock()
 	if e := n.vault.Update(func(tx *history.Tx) error {
 		var l directLog
 		ok, e := tx.Get("log/"+id, &l)
 		if e != nil || !ok {
+			return e
+		}
+		if e := tx.Remove("consent/" + id); e != nil {
 			return e
 		}
 		if e := tx.Remove("offer/" + id); e != nil {
@@ -185,6 +195,7 @@ func (n *Client) forgetPrivate(id string) error {
 	}); e != nil {
 		return e
 	}
+	n.office.replace(id, consent{})
 	delete(n.known, id)
 	delete(n.boxes, id)
 	if c := n.sessions[id]; c != nil {
@@ -214,9 +225,9 @@ func (n *Client) EnableWiFi(a network.Adapter) error {
 	if !a.IsLAN() {
 		return fmt.Errorf("Choose a local network adapter")
 	}
-	return n.startDiscovery(a, a.IP.String())
+	return n.startDiscovery(a, a.IP.String(), "")
 }
-func (n *Client) startDiscovery(a network.Adapter, ip string) error {
+func (n *Client) startDiscovery(a network.Adapter, ip, trusted string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if !n.guided || n.vault == nil || n.lan || n.radar != nil || len(n.slots) != 0 {
@@ -231,7 +242,13 @@ func (n *Client) startDiscovery(a network.Adapter, ip string) error {
 	if e != nil {
 		return fmt.Errorf("Cannot listen on this adapter. Choose another network.")
 	}
-	radar, e := network.Discover(a, n.Self(), ln.Addr().(*net.TCPAddr).Port, n.Snapshot().Color)
+	var radar *network.Radar
+	port := ln.Addr().(*net.TCPAddr).Port
+	if trusted != "" {
+		radar, e = network.DiscoverTrusted(a, n.Self(), port, n.Snapshot().Color, trusted)
+	} else {
+		radar, e = network.Discover(a, n.Self(), port, n.Snapshot().Color)
+	}
 	if e != nil {
 		ln.Close()
 		return fmt.Errorf("Wi-Fi discovery failed. Check this adapter.")

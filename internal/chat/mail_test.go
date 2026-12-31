@@ -189,7 +189,7 @@ func TestCancelOfflineAndRevoke(t *testing.T) {
 		}
 		prepare()
 		h.Confirm()
-		if !strings.Contains(h.Status(), "Queued:") {
+		if !strings.Contains(h.Status(), "Pending:") {
 			t.Fatal(h.Status())
 		}
 	}
@@ -306,7 +306,7 @@ func TestContactsOfflineRestart(t *testing.T) {
 		t.Fatal("lost pending")
 	}
 	for _, c := range []*Client{a, b} {
-		if err := c.startDiscovery(network.Adapter{}, "127.0.0.1"); err != nil {
+		if err := c.startDiscovery(network.Adapter{}, "127.0.0.1", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -318,7 +318,7 @@ func TestContactsOfflineRestart(t *testing.T) {
 	b.Close()
 	a, b = open(da), open(db)
 	for _, c := range []*Client{a, b} {
-		if err := c.startDiscovery(network.Adapter{}, "127.0.0.1"); err != nil {
+		if err := c.startDiscovery(network.Adapter{}, "127.0.0.1", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

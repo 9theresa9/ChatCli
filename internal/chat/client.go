@@ -28,6 +28,10 @@ type Config struct {
 }
 
 func Open(cfg Config) (*Client, error) {
+	return openPrivateNetwork(cfg, (*Client).joinTrusted)
+}
+
+func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, error) {
 	dir, lan, port, guided := cfg.Dir, cfg.LAN, cfg.Port, cfg.Guided
 	if cfg.ContactsOnly && (lan != "" || guided || cfg.Simulation) {
 		return nil, fmt.Errorf("contacts require a local private session")
@@ -95,12 +99,22 @@ func Open(cfg Config) (*Client, error) {
 			return nil, fmt.Errorf("Discovery failed. Check your adapter and ports or use /advanced. %w", e)
 		}
 		n.radar = r
-		if n.vault != nil {
-			n.workers.Add(1)
-			go n.reconnect()
+
+	}
+	if n.vault != nil {
+		if e := n.initOffice(key); e != nil {
+			n.Close()
+			return nil, e
 		}
 	}
+	if n.radar != nil && n.vault != nil {
+		n.workers.Add(1)
+		go n.reconnect()
+	}
 	go n.accept(ln, n.lan)
+	if cfg.ContactsOnly {
+		n.restoreNetwork(join)
+	}
 	return n, nil
 }
 
@@ -127,6 +141,7 @@ type session struct {
 	out   chan string
 }
 type Client struct {
+	office           *office
 	name, dir, focus string
 	known, dialing   map[string]bool
 	sessions         map[string]*session
@@ -157,6 +172,7 @@ func (n *Client) Close()            { n.closeOnce.Do(n.shutdown) }
 func (n *Client) shutdown() {
 	n.mu.Lock()
 	close(n.done)
+	n.office.stop()
 	if n.radar != nil {
 		n.radar.Close()
 	}
@@ -197,7 +213,7 @@ func (n *Client) accept(ln net.Listener, lan bool) {
 		}
 		n.mu.Lock()
 		source := c.RemoteAddr().(*net.TCPAddr).IP
-		if ln != n.ln || (n.guided && !n.adapter.Accepts(source)) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
+		if ln != n.ln || (n.guided && (!n.adapter.Accepts(source) || n.radar.Paused())) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
 			n.mu.Unlock()
 			c.Close()
 			continue

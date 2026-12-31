@@ -35,6 +35,7 @@ func (q *queue) pop(tx *history.Tx, key string) error {
 }
 
 type mailPage struct {
+	Mailbox                  *announcement `json:",omitempty"`
 	Name                     string
 	Message                  *directMessage
 	Delivered, Read, ReadAck string
@@ -209,6 +210,7 @@ func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 		if e != nil {
 			return
 		}
+		page.Mailbox = n.office.advertise(id)
 		page.Delivered = delivered
 		page.ReadAck = readAck
 		page.File = files.Next()
@@ -217,6 +219,9 @@ func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 			return
 		}
 		if _, ok := n.Snapshot().Friends[id]; !ok {
+			return
+		}
+		if n.negotiate(id, p.Mailbox) != nil {
 			return
 		}
 		if init || remoteName != p.Name || p.Delivered != "" || p.Read != "" || p.ReadAck != "" {

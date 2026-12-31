@@ -51,3 +51,9 @@ CHATCLI_BENCH_BINARY="$(realpath ../chatcli)" go test -count=1 -v -run TestHisto
 按 F2 选定网卡后，`Client.EnableWiFi` 在原会话上启用监听和发现。只有二者都成功才替换回环监听，失败保留待发队列。不会为了重连缓存口令。`Client.reconnect` 仍检查设备身份，按原有收件、去重和回执流程确认送达。
 
 执行 `python3 docs/offline_smoke.py ../chatcli` 复测首页、离线发送和重启。运行 `go test -race ./internal/chat -run TestContactsOfflineRestart` 验证双端从回环监听切换至回环发现、重启和补发。跨机 Wi-Fi 另测。
+
+### 可信 Wi-Fi 和可选信箱
+
+- `internal/ui/inbox.go` 的 `privateCommand` 处理授权。看 `internal/chat/trusted.go` 的 `restoreNetwork`、`joinTrusted` 和 `internal/network/trusted.go` 的 `permitted`。网络授权只影响发现和监听。最终会话资格仍由 `pairing.go` 的 `approvedLocked` 决定。
+- `internal/chat/office.go` 的 `negotiate` 只从已认证的私聊流接收公钥和同意状态。office 锁保护订阅替换和取消；dispatch 取快照后释放锁才做网络请求。锁定时先取消请求，再等工作协程退出，最后关闭历史库。
+- `internal/chat/hosted.go` 的 `syncMailbox` 从本机待发队列挑选合格项，`exchange.send` 核对签名后才调用 `hostedStatus`。收件走 `receiveLetter` → `persist` 或 `internal/transfer/mailbox.go` 的 `MailOffer`、`MailReceive`。后者复用邀请确认、摘要校验和加密归档。`internal/mailbox/service.go` 的 `execute` 只处理已校验请求和密文事务。

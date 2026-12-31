@@ -1,0 +1,116 @@
+package transfer
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"time"
+
+	"github.com/9theresa9/ChatCli/internal/history"
+)
+
+// Snapshot the immutable archived outbound file only when a confirmed,
+// post-consent offer has not yet been durably hosted.
+func (h *Hub) MailUpload(first int) (Packet, []byte, error) {
+	h.mu.Lock()
+	j := h.active
+	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.number <= first || j.uploading || len(j.peers) > 0 || j.hosted != 0 || time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
+		h.mu.Unlock()
+		return Packet{}, nil, nil
+	}
+	j.uploading = true
+	offer, number, scope := j.offer, j.number, h.scope
+	h.mu.Unlock()
+	var data []byte
+	e := h.vault.View(func(t *history.Tx) error {
+		info, b, e := t.File(scope, number)
+		if e != nil || !info.Sent || len(b) != offer.Size || fmt.Sprintf("%x", sha256.Sum256(b)) != offer.Digest {
+			return history.ErrLocked
+		}
+		data = b
+		return nil
+	})
+	if e != nil {
+		h.EndUpload(offer.ID)
+	}
+	return offer, data, e
+}
+func (h *Hub) MailResult(id, state string, expiry int64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	j := h.active
+	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.offer.ID != id {
+		return nil
+	}
+	if state == "Queued" {
+		err := h.vault.Update(func(t *history.Tx) error {
+			return t.Put("offer/"+h.scope, queuedFile{j.offer, j.number, j.created, expiry})
+		})
+		if err == nil {
+			j.hosted = expiry
+		}
+		return err
+	}
+	if !h.clearOffer() {
+		return history.ErrLocked
+	}
+	h.active = nil
+	h.note = "File: " + state
+	return nil
+}
+
+// An offline invitation follows the same Answer, validation, cancellation,
+// archive and replay paths as a direct transfer. It has no outgoing link.
+func (h *Hub) MailOffer(p Packet) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.durable() || !validOffer(p) {
+		return "", history.ErrLocked
+	}
+	var answer string
+	if e := h.vault.View(func(t *history.Tx) error { _, e := t.Get("answer/"+h.scope+"/"+p.ID, &answer); return e }); e != nil || answer != "" {
+		return answer, e
+	}
+	if j := h.active; j != nil {
+		if j.incoming && j.remote != nil && j.offer.ID == p.ID && j.confirmed {
+			return "accept", nil
+		}
+		return "", nil
+	}
+	h.serial++
+	l := &Link{h: h, peer: h.scope}
+	h.links[l] = true
+	h.active = &job{offer: p, incoming: true, remote: l, peers: map[*Link]*stream{l: {last: time.Now()}}}
+	return "", nil
+}
+func (h *Hub) MailReceive(p Packet, b []byte) error {
+	h.mu.Lock()
+	j := h.active
+	if j == nil || j.remote == nil || !j.confirmed || j.offer.ID != p.ID || len(b) != j.offer.Size {
+		h.mu.Unlock()
+		return history.ErrLocked
+	}
+	l := j.remote
+	l.control = nil
+	h.mu.Unlock()
+	for i := 0; i < len(b); i += Chunk {
+		l.Receive(&Packet{ID: p.ID, Op: "data", Offset: i, Data: b[i:min(i+Chunk, len(b))]})
+	}
+	return nil
+}
+func (h *Hub) ClearMailPreview() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if j := h.active; j != nil && j.remote != nil {
+		delete(h.links, j.remote)
+		h.active = nil
+		h.note = "Mailbox invitation unavailable"
+	}
+}
+
+func (h *Hub) EndUpload(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if j := h.active; j != nil && j.offer.ID == id {
+		j.uploading = false
+	}
+}

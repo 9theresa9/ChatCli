@@ -91,13 +91,14 @@ func parseBeacon(data []byte, src net.IP, a Adapter, self string, now time.Time)
 }
 
 type Radar struct {
-	once   sync.Once
-	rx, tx *net.UDPConn
-	dst    *net.UDPAddr
-	group  bool
-	mu     sync.Mutex
-	nearby []Candidate
-	failed bool
+	trusted string
+	once    sync.Once
+	rx, tx  *net.UDPConn
+	dst     *net.UDPAddr
+	group   bool
+	mu      sync.Mutex
+	nearby  []Candidate
+	failed  bool
 }
 
 func (r *Radar) Close() {
@@ -141,16 +142,16 @@ func (r *Radar) observe(c Candidate) {
 // Simulation uses exactly two loopback UDP ports. LAN uses one multicast
 // membership and a separate sender pinned to the selected source IP.
 func Discover(a Adapter, self string, port, color int) (*Radar, error) {
-	return discover(a, self, port, color, false)
+	return discover(a, self, port, color, false, "")
 }
 func DiscoverRoom(a Adapter, self string, port, color int) (*Radar, error) {
-	return discover(a, self, port, color, true)
+	return discover(a, self, port, color, true, "")
 }
 
 const roomPort = 47940
 
-func discover(a Adapter, self string, port, color int, group bool) (*Radar, error) {
-	r := &Radar{group: group}
+func discover(a Adapter, self string, port, color int, group bool, trusted string) (*Radar, error) {
+	r := &Radar{group: group, trusted: trusted}
 	if group && a.prefix == nil {
 		for i := 0; i < 10; i++ {
 			c, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: roomPort + i})
@@ -210,6 +211,9 @@ func discover(a Adapter, self string, port, color int, group bool) (*Radar, erro
 func (r *Radar) loop(a Adapter, self string, data []byte) {
 	var buf [113]byte
 	for {
+		if !r.permitted(a) {
+			return
+		}
 		if r.group && a.prefix == nil {
 			for i := 0; i < 10; i++ {
 				if _, e := r.tx.WriteToUDP(data, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: roomPort + i}); e != nil {
@@ -250,3 +254,10 @@ func (r *Radar) loop(a Adapter, self string, data []byte) {
 }
 
 func Private4(ip net.IP) bool { return ip.To4() != nil && ip.IsPrivate() }
+
+func DiscoverTrusted(a Adapter, self string, port, color int, id string) (*Radar, error) {
+	if !a.stillTrusted(id) {
+		return nil, fmt.Errorf("trusted network unavailable")
+	}
+	return discover(a, self, port, color, false, id)
+}

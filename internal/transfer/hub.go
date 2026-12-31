@@ -35,13 +35,16 @@ type stream struct {
 	last   time.Time
 }
 type job struct {
-	number       int
-	offer        Packet
-	incoming     bool
-	data         []byte
-	peers        map[*Link]*stream
-	confirmed    bool
-	done, failed int
+	uploading       bool
+	remote          *Link
+	created, hosted int64
+	number          int
+	offer           Packet
+	incoming        bool
+	data            []byte
+	peers           map[*Link]*stream
+	confirmed       bool
+	done, failed    int
 }
 type Hub struct {
 	vault           *history.Store
@@ -84,6 +87,9 @@ func (h *Hub) finish(l *Link, note string, success bool) {
 		return
 	}
 	delete(j.peers, l)
+	if l == j.remote {
+		delete(h.links, l)
+	}
 	if h.durable() && !j.incoming && j.confirmed {
 		if note == "Disconnected" {
 			j.data = nil
@@ -163,7 +169,8 @@ func (h *Hub) Confirm() {
 		if h.group {
 			peer = "room"
 		}
-		number, e := h.storeFile(h.scope, peer, j.offer, true, j.data)
+		j.created = time.Now().UnixMilli()
+		number, e := h.storeFile(h.scope, peer, j.offer, true, j.data, j.created)
 		j.number = number
 		if e != nil {
 			h.note = "Cannot archive. Check disk space. No invitation sent."
@@ -217,10 +224,16 @@ func (h *Hub) Cancel() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.active != nil {
+		if h.active.uploading {
+			return
+		}
 		if len(h.active.peers) == 0 {
 			if h.clearOffer() {
-				h.active = nil
 				h.note = "Cancelled"
+				if h.active.hosted > 0 {
+					h.note = "Local queue cleared. A hosted copy may still arrive."
+				}
+				h.active = nil
 			}
 			return
 		}
@@ -261,7 +274,13 @@ func (h *Hub) Status() string {
 	}
 	if len(j.peers) == 0 {
 		if j.confirmed {
-			return "Queued: " + info + "   /cancel"
+			if j.uploading {
+				return "Pending: " + info + "   Uploading"
+			}
+			if j.hosted > time.Now().Unix() {
+				return "Queued: " + info + "   /cancel clears local queue only"
+			}
+			return "Pending: " + info + "   /cancel"
 		}
 		return "Queue " + info + " for this contact? /confirm or /cancel   Esc Cancel"
 	}
@@ -314,11 +333,7 @@ func (l *Link) Receive(p *Packet) {
 	}
 	j := h.active
 	if p.Op == "offer" {
-		if _, err := hex.DecodeString(p.ID); err != nil {
-			return
-		}
-		digest, e := hex.DecodeString(p.Digest)
-		if j != nil || l.control != nil || e != nil || len(digest) != 32 || !safeName(p.Name) || p.Size < 1 || p.Size > Limit || len(p.Data) > 0 {
+		if j != nil || l.control != nil || !validOffer(*p) {
 			if l.control == nil && (j == nil || j.offer.ID != p.ID) {
 				l.control = &Packet{ID: p.ID, Op: "cancel"}
 			}
@@ -374,7 +389,7 @@ func (l *Link) Receive(p *Packet) {
 			_, pictureErr = decodePicture(j.offer.Name, j.data)
 		}
 		if valid && pictureErr == nil {
-			number, e = h.storeFile(scope, l.peer, j.offer, false, j.data)
+			number, e = h.storeFile(scope, l.peer, j.offer, false, j.data, 0)
 		}
 		h.mu.Lock()
 		if h.active != j || j.peers[l] != s {
@@ -440,4 +455,10 @@ func (h *Hub) Previewing() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.active != nil && !h.active.incoming && !h.active.confirmed
+}
+
+func validOffer(p Packet) bool {
+	_, e := hex.DecodeString(p.ID)
+	digest, d := hex.DecodeString(p.Digest)
+	return p.Op == "offer" && len(p.ID) == 32 && e == nil && d == nil && len(digest) == 32 && safeName(p.Name) && p.Size >= 1 && p.Size <= Limit && len(p.Data) == 0
 }

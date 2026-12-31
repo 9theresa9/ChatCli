@@ -108,7 +108,7 @@ func TestLegacyPictureOffer(t *testing.T) {
 			if e != nil {
 				return e
 			}
-			return tx.Put("offer/"+scope, queuedFile{offer, n})
+			return tx.Put("offer/"+scope, queuedFile{Offer: offer, Number: n})
 		}); e != nil {
 			t.Fatal(e)
 		}

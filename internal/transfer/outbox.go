@@ -11,8 +11,9 @@ import (
 // A direct conversation has one durable outgoing slot. Only the encrypted
 // archive owns the bytes while offline. A reconnect starts from byte zero.
 type queuedFile struct {
-	Offer  Packet
-	Number int
+	Offer           Packet
+	Number          int
+	Created, Hosted int64
 }
 
 func (h *Hub) durable() bool { return h.vault != nil && !h.group && h.scope != "" }
@@ -36,14 +37,14 @@ func (h *Hub) restore() error {
 					return nil
 				}
 			}
-			h.active = &job{offer: q.Offer, number: q.Number, confirmed: true, peers: make(map[*Link]*stream)}
+			h.active = &job{offer: q.Offer, number: q.Number, created: q.Created, hosted: q.Hosted, confirmed: true, peers: make(map[*Link]*stream)}
 		}
 		return e
 	})
 }
 func (h *Hub) invite(l *Link) {
 	j := h.active
-	if !h.durable() || j == nil || j.incoming {
+	if !h.durable() || j == nil || j.incoming || j.hosted > time.Now().Unix() {
 		return
 	}
 	s := &stream{last: time.Now()}

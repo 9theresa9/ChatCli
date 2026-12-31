@@ -26,11 +26,11 @@ func (u *roomUI) actions() []actionItem {
 }
 func (m *model) actions() []actionItem {
 	if m.console != nil && m.Client != nil && m.Persistent() {
-		base := append([]actionItem{{"/wifi", "Enable Wi-Fi or pair"}}, chatActions...)
+		base := append([]actionItem{{"/wifi", "Enable Wi-Fi or pair"}, {"/remember", "Trust current Wi-Fi on unlock"}}, chatActions...)
 		if m.easy == nil {
 			base = advancedActions
 		}
-		return append([]actionItem{{"/chats", "List or select with N"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...)
+		return append([]actionItem{{"/chats", "List or select with N"}, {"/mailbox", "Opt in with a verified contact"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...)
 	}
 	if m.easy == nil {
 		return advancedActions

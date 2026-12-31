@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/9theresa9/ChatCli/internal/chat"
 )
@@ -36,6 +37,16 @@ func (u *console) privateCommand(line string) (string, bool) {
 		return "", false
 	}
 	switch f[0] {
+	case "/mailbox":
+		return u.Mailbox(f[1:]), true
+	case "/remember":
+		if len(f) == 1 {
+			return u.RememberWiFi(true), true
+		}
+		if len(f) == 2 && f[1] == "off" {
+			return u.RememberWiFi(false), true
+		}
+		return "Use /remember or /remember off", true
 	case "/chats", "/contacts", "/chat":
 		if len(f) == 1 {
 			u.list = u.Chats()
@@ -112,7 +123,7 @@ func (m *model) refreshInbox() {
 		return
 	}
 	rev := m.Revision()
-	if rev == m.revision {
+	if rev == m.revision && (m.nextExpiry == 0 || time.Now().Unix() < m.nextExpiry) {
 		return
 	}
 	m.revision = rev
@@ -120,6 +131,12 @@ func (m *model) refreshInbox() {
 		m.updateContacts()
 	}
 	rows, e := m.History(0, 50)
+	m.nextExpiry = 0
+	for _, r := range rows {
+		if r.State == "Queued" && (m.nextExpiry == 0 || r.QueuedUntil < m.nextExpiry) {
+			m.nextExpiry = r.QueuedUntil
+		}
+	}
 	m.transcript = directLines(rows, m.plain)
 	if e != nil {
 		m.transcript = "Cannot read history. Check your backup."

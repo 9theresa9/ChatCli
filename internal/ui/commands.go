@@ -159,7 +159,7 @@ func (u *console) command(line string) string {
 	if err := u.Send(line); err != "" {
 		return err
 	}
-	return u.doll(p.Color) + " me (queued) > " + line
+	return u.doll(p.Color) + " me (saved) > " + line
 }
 
 func localChoices() ([]string, error) {

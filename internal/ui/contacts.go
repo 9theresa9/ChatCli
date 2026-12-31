@@ -71,6 +71,10 @@ func (m *model) contactsKey(k tea.KeyPressMsg) bool {
 }
 
 func (m *model) openWiFi() {
+	if m.WiFiPaused() {
+		m.overlay = "Wi-Fi paused. /home then /lock to reset."
+		return
+	}
 	if m.LAN() {
 		if m.contactPage == contactList {
 			m.contactPage = noContacts
@@ -113,7 +117,9 @@ func (m *model) adapterKey(k tea.KeyPressMsg) {
 
 func (m *model) contactsView() tea.View {
 	title, action := "Saved contacts  |  Wi-Fi off", "Enable Wi-Fi / pair device"
-	if m.LAN() {
+	if m.WiFiPaused() {
+		title, action = "Saved contacts  |  Wi-Fi paused", "Use /home then /lock to reset"
+	} else if m.LAN() {
 		title, action = "Saved contacts  |  Wi-Fi on", "Pair a new device"
 	}
 	rows := []string{}

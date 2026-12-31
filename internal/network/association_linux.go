@@ -1,0 +1,35 @@
+package network
+
+import (
+	"context"
+	"net"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+func association(i net.Interface) string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// Never initiate a scan. NetworkManager's active protected AP is required.
+	c := exec.CommandContext(ctx, "/usr/bin/nmcli", "-t", "-f", "ACTIVE,BSSID,SECURITY", "device", "wifi", "list", "ifname", i.Name, "--rescan", "no")
+	c.Env = []string{"LC_ALL=C"}
+	out, e := c.Output()
+	if e != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "yes:") && (strings.Contains(line, "WPA2") || strings.Contains(line, "WPA3")) {
+			fields := strings.SplitN(strings.ReplaceAll(line, `\:`, ":"), ":", 8)
+			if len(fields) != 8 {
+				return ""
+			}
+			mac, err := net.ParseMAC(strings.Join(fields[1:7], ":"))
+			if err != nil || mac[0]&1 != 0 || mac.String() == "00:00:00:00:00:00" {
+				return ""
+			}
+			return line
+		}
+	}
+	return ""
+}

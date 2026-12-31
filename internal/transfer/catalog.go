@@ -27,7 +27,7 @@ func (h *Hub) Focus(peer string) error {
 	}
 	return nil
 }
-func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte) (int, error) {
+func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte, created int64) (int, error) {
 	if h.vault == nil {
 		return 0, nil
 	}
@@ -40,7 +40,7 @@ func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte
 		n, e = t.AddFile(scope, peer, name, sent, image, data)
 		if e == nil && !h.group {
 			if sent {
-				return t.Put("offer/"+scope, queuedFile{offer, n})
+				return t.Put("offer/"+scope, queuedFile{offer, n, created, 0})
 			}
 			return t.Put("answer/"+scope+"/"+offer.ID, "done")
 		}
