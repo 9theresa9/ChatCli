@@ -37,7 +37,7 @@ func start() error {
 	ip := "127.0.0.1"
 	if *lan != "" {
 		a := net.ParseIP(*lan)
-		if a.To4() == nil || !a.IsPrivate() {
+		if !private4(a) {
 			return fmt.Errorf("use a local private IPv4 address")
 		}
 		ip = a.String()
@@ -52,24 +52,24 @@ func start() error {
 	}
 	ln, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", ip, *port))
 	if err != nil {
-		return fmt.Errorf("listen failed")
+		return fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, *port)
 	}
-	n := &node{book: b, secure: transport, ln: ln, lan: *lan != "", events: make(chan event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
+	n := &node{book: b, secure: transport, ln: ln, port: *port, lan: *lan != "", events: make(chan event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
 	defer n.stop()
-	go n.accept()
+	go n.accept(ln, n.lan)
 	u := &console{node: n, plain: *plain || *line}
 	if *line {
 		return u.lines()
 	}
 	m := &model{console: u, animate: !*still && !*plain, height: 24, width: 80}
-	m.add(u.command("/status"))
-	m.add(help)
+	m.add(u.welcome())
+	m.add("/help  /friends  /local  /exit")
 	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
 	return err
 }
 
 func (u *console) lines() error {
-	fmt.Println(u.command("/status"))
+	fmt.Println(u.welcome())
 	input := make(chan string)
 	go func() {
 		defer close(input)
@@ -184,7 +184,7 @@ func (m *model) View() string {
 	if s := m.current(); s != nil {
 		state = "online #" + suffix(s.id)
 	}
-	title := "ChatCli  " + m.doll(m.snapshot().Color) + "  " + state + "   /help"
+	title := "ChatCli  " + m.doll(m.snapshot().Color) + "  " + state + "  |  " + m.mode() + "  /help"
 	prompt := "> "
 	if !m.plain {
 		prompt = "❯ "

@@ -35,6 +35,7 @@ type session struct {
 type node struct {
 	*book
 	ln     net.Listener
+	port   int
 	secure *noise.Transport
 	lan    bool
 	events chan event
@@ -75,28 +76,34 @@ func (n *node) emit(e event) {
 	case <-n.done:
 	}
 }
-func (n *node) accept() {
+func (n *node) accept(ln net.Listener, lan bool) {
 	for {
-		c, err := n.ln.Accept()
+		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		if !allowed(c.RemoteAddr().(*net.TCPAddr).IP, n.lan) || n.current() != nil {
+		n.mu.Lock()
+		if ln != n.ln || !allowed(c.RemoteAddr().(*net.TCPAddr).IP, lan) || n.active != nil {
+			n.mu.Unlock()
 			c.Close()
 			continue
 		}
 		select {
 		case n.slots <- struct{}{}:
-			go n.run(c, "", "")
+			go n.run(c, "", "", nil)
 		default:
 			c.Close()
 		}
+		n.mu.Unlock()
 	}
 }
 func (n *node) connect(addr string) string {
 	endpoint, id, err := target(addr, n.lan)
 	if err != nil {
-		return "Invalid address or LAN disabled"
+		if !n.lan {
+			return "Local only. For Wi-Fi use /lan first. Paste the full /ip4/... address"
+		}
+		return "Invalid address. Ask for a fresh /addr (private IPv4 only)"
 	}
 	if _, ok := n.snapshot().Friends[id.String()]; !ok {
 		return "Untrusted. Verify full ID out of band before /trust"
@@ -106,23 +113,31 @@ func (n *node) connect(addr string) string {
 	}
 	select {
 	case n.slots <- struct{}{}:
-		go n.run(nil, endpoint, id)
+		var local *net.TCPAddr
+		if n.lan {
+			local = &net.TCPAddr{IP: n.ln.Addr().(*net.TCPAddr).IP}
+		}
+		go n.run(nil, endpoint, id, local)
 		return "Connecting..."
 	default:
 		return "Busy"
 	}
 }
 
-func (n *node) run(raw net.Conn, endpoint string, want peer.ID) {
+func (n *node) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCPAddr) {
 	defer func() { <-n.slots }()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var c sec.SecureConn
 	var err error
 	if raw == nil {
-		raw, err = (&net.Dialer{}).DialContext(ctx, "tcp4", endpoint)
+		dialer := net.Dialer{}
+		if local != nil {
+			dialer.LocalAddr = local
+		}
+		raw, err = dialer.DialContext(ctx, "tcp4", endpoint)
 		if err != nil {
-			n.emit(event{text: "Dial failed"})
+			n.emit(event{text: "Dial failed. Check current /addr, same Wi-Fi and client isolation"})
 			return
 		}
 	}
@@ -149,7 +164,7 @@ func (n *node) run(raw net.Conn, endpoint string, want peer.ID) {
 	msg, err := readFrame(c)
 	color, e := strconv.Atoi(strings.TrimPrefix(msg, hello+"/"))
 	if err != nil || e != nil || color < 1 || color > 10 || msg != hello+"/"+strconv.Itoa(color) {
-		n.emit(event{text: "Peer refused or incompatible"})
+		n.emit(event{text: "Peer refused or incompatible. Check both /friends lists and versions"})
 		return
 	}
 	cancel()

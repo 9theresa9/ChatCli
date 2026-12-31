@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,7 +46,7 @@ func (u *console) format(e event) string {
 }
 func suffix(id string) string { return id[len(id)-8:] }
 
-const help = "/status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID"
+const help = "/lan [private IPv4]  /local  /addr  /status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID"
 
 func (u *console) command(line string) string {
 	args := strings.Fields(line)
@@ -58,14 +59,29 @@ func (u *console) command(line string) string {
 	p := u.snapshot()
 	s := u.current()
 	switch args[0] {
+	case "/addr":
+		return u.address()
+	case "/lan", "/local":
+		ip := "127.0.0.1"
+		if args[0] == "/lan" {
+			if len(args) != 2 {
+				return choices()
+			}
+			if !private4(net.ParseIP(args[1])) {
+				return "Choose a private IPv4 from /lan"
+			}
+			ip = args[1]
+		}
+		if result := u.switchMode(ip); result != "" {
+			return result
+		}
+		return u.welcome()
 	case "/status":
-		addr := u.ln.Addr().String()
-		host, port, _ := strings.Cut(addr, ":")
 		status := "offline"
 		if s != nil {
 			status = "online " + s.id
 		}
-		return fmt.Sprintf("ID %s\nADDR /ip4/%s/tcp/%s/p2p/%s\n%s me %d | %s", u.self.String(), host, port, u.self.String(), u.doll(p.Color), p.Color, status)
+		return fmt.Sprintf("ID %s\nADDR %s\n%s me %d | %s | %s", u.self.String(), u.address(), u.doll(p.Color), p.Color, status, u.mode())
 	case "/color":
 		if len(args) != 2 {
 			var choices []string

@@ -1,47 +1,39 @@
-<h1 align="center">ChatCli · 点对点加密聊天</h1>
+<h1 align="center">ChatCli · 同 Wi-Fi 终端聊天</h1>
 
-<p align="center"><b>让朋友在终端中直接聊天，核验彼此设备身份，并加密传输消息。</b></p>
+<p align="center"><b>两台电脑连上同一个局域网，核对设备身份后，就能直接加密聊天。</b></p>
 <p align="center"><code>Go 1.26+</code> · <code>Bubble Tea</code> · <code>go-libp2p Noise</code> · Windows / Linux</p>
-<p align="center"><a href="#用途">用途</a> · <a href="#功能">功能</a> · <a href="#连接方式">连接方式</a> · <a href="#快速开始">快速开始</a> · <a href="docs/design.md">协议与测试</a></p>
+<p align="center"><a href="#同一局域网">同一局域网</a> · <a href="#本机模拟">本机模拟</a> · <a href="#连接不上">连接不上</a> · <a href="docs/design.md">构建与测试</a></p>
 
-> **开发中** · Linux amd64 已完成本机双进程聊天测试。Windows amd64 和 Linux arm64 已交叉编译，真机与跨设备局域网验收待完成。
+想把一段报错发给旁边的同事？双方各开一个终端即可，无需注册账号或搭建服务器。好友簿能保存 10 台设备，每次与一位好友实时聊天。
 
-## 用途
-
-和朋友在同一个工作室调试程序，想把一段报错发到另一台电脑？两人各开一个终端，面对面核对设备身份，就能直接收发文字，无需搭建聊天服务器。好友簿最多保存 10 台设备，每次与一位好友聊天。
-
-## 功能
-
-| ① 用户操作 → | ② ChatCli 处理 → | ③ 用户看到的结果 |
+| ① 选择网卡 | ② 核验身份 | ③ 开始聊天 |
 | :--- | :--- | :--- |
-| 双方核对完整 Peer ID，分别输入 `/trust` | 保存信任关系和本地备注，连接时用 Noise 验证设备密钥 | 未信任或身份不符的设备无法聊天 |
-| 输入「再跑一次？」并回车 | 通过加密连接发送文字 | 对方看到带备注和小玩偶的消息 |
-| 用 `/color 7` 选择外观 | 保存所选颜色，下次连接时分享 | 十种彩色小玩偶可选，关闭颜色仍可凭造型和备注辨认 |
-| 输入 `/friends` | 对照好友簿与当前会话 | `+` 标记当前连接的好友 |
+| 从本机列表选 Wi-Fi 私网地址 | 当面核对完整 Peer ID，双方分别信任 | 一人发起连接，双方看到 `Online` 后输入文字 |
+| `/lan` 查看候选地址 | `/status` 查看 ID，`/trust` 添加好友 | `/addr` 显示可复制地址，`/connect` 连接 |
 
-## 连接方式
+## 同一局域网
 
-默认只监听本机。在同一局域网内，两端启动时分别加上 `-lan 本机私网IPv4`，例如 `chatcli.exe -lan 192.168.1.24`。网络需允许两端直接通信。可用 `-port 7777` 固定端口。程序不修改防火墙或路由器。
+Windows 在 CMD 中运行 `chatcli.exe`，Linux 运行 `./chatcli`。从源码构建可用 `go build -trimpath -buildvcs=false -o chatcli.exe .`，Linux 将输出名改为 `chatcli`。
 
-仅支持双方在线的一对一文字聊天，每条最多 4096 个 UTF-8 字节。没有群聊、离线投递、匿名通信、公网穿透或中继。
+1. **各选自己的网卡。** 默认仅本机模拟。输入 `/lan` 查看本机网卡，按列表输入命令，例如 `/lan 192.168.1.24`。只输入命令和本机地址，别照抄示例或对方的 IP。看到 `Wi-Fi / LAN` 后继续。
+2. **双方核对。** 各自用 `/status` 查看 ID，当面逐字核对完整 ID 后，A 输入 `/trust B的完整ID 小蓝`，B 输入 `/trust A的完整ID 小橙`。把占位文字换成实际 ID。备注和十色小玩偶只用于辨认。
+3. **一人连接。** B 输入 `/addr`，将从 `/ip4/` 开始的整串地址交给 A。A 输入 `/connect B的整串地址`。连接成功后按回车发送，每条最多 4096 个 UTF-8 字节。
 
-## 快速开始
+`/friends` 查看好友，`+` 表示已连接。用 `/color 1` 至 `/color 10` 选小玩偶。用 `/disconnect` 断开，`/local` 返回仅本机模式，`/forget 完整ID` 撤销信任，`/exit` 退出。
 
-安装 Go 1.26 或更新版本，在源码根目录用 Windows CMD 构建。下面两条启动命令分别在两个窗口执行，模拟两台设备。
+## 本机模拟
+
+在同一台电脑打开两个 CMD 窗口，分别运行以下命令。跳过选网卡，从核对 ID 开始。两窗口要用不同的设备目录，请勿分享目录中的私钥。
 
 ```bat
-go build -trimpath -buildvcs=false -o chatcli.exe .
 chatcli.exe -dir "%LOCALAPPDATA%\ChatCli-A"
 chatcli.exe -dir "%LOCALAPPDATA%\ChatCli-B"
 ```
 
-Linux 可用 `go build -trimpath -buildvcs=false -o chatcli .`，分别运行 `./chatcli -dir ~/.config/ChatCli-A` 和 `./chatcli -dir ~/.config/ChatCli-B`。
+## 连接不上
 
-1. 两边输入 `/status`。当面或用已确认的其他渠道核对 **完整 ID**。颜色和昵称仅供辨认。
-2. A 输入 `/trust B的完整ID 小蓝`，B 输入 `/trust A的完整ID 小橙`。替换示例中的 ID，保留空格。
-3. 只在 A 输入 `/connect B的完整ADDR`。复制从 `/ip4/` 开始的整串地址。双方显示 `Online` 后发消息。
-4. 用 `/disconnect` 断开，`/forget 完整ID` 撤销信任，`/exit` 退出。切换网络或重启后请重新确认地址。
+- 找不到网卡时，在系统 Wi-Fi 设置查看本机私网 IPv4，再输入 `/lan 本机IPv4`。多网卡时留意 VPN 和虚拟网卡。
+- 确认双方都已切到局域网模式，并已互相信任。切换网卡或重启后重新复制 `/addr`。访客 Wi-Fi 可能禁止设备互访。程序不会修改防火墙。
+- 传统 CMD 默认使用无色模式。可加 `-plain` 关闭颜色，`-still` 关闭动画，`-line` 使用行模式。
 
-传统 CMD 默认用 ASCII 和无色模式。可加 `-plain` 关闭颜色、`-still` 关闭眨眼，或用 `-line` 切换到简单行模式。请保护设备目录中的私钥，避免录屏和终端日志。
-
-源码导航 · [终端界面](main.go) · [命令与小玩偶](commands.go) · [设备与好友簿](identity.go) · [加密连接](network.go) · [开发与验证](docs/design.md)
+**开发中** · 新版已在 Linux 本机双进程测试并完成 Windows amd64 交叉编译。新版 Windows 运行及两台电脑同 Wi-Fi 互联仍待验证。
