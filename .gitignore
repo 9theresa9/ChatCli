@@ -1,0 +1,15 @@
+*.key
+*.pem
+profile.json
+profile-*
+*.log
+*.exe
+*.test
+*.out
+.env*
+/chatcli
+/ChatCli
+/chatcli-*
+/bin/
+/dist/
+__pycache__/
