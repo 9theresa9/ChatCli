@@ -110,6 +110,12 @@ func (b *book) snapshot() profile {
 
 // Only the command loop writes the contact book.
 func (b *book) save(p profile) bool {
+	if b.path == "" {
+		b.Lock()
+		b.profile = p
+		b.Unlock()
+		return true
+	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return false
@@ -127,4 +133,17 @@ func (b *book) save(p profile) bool {
 	b.profile = p
 	b.Unlock()
 	return true
+}
+
+// Simulation identities and contacts live only for this run.
+func simulationBook() (*book, crypto.PrivKey, error) {
+	k, _, err := crypto.GenerateEd25519Key(rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	id, err := peer.IDFromPrivateKey(k)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &book{self: id, profile: profile{Color: 1 + int(id[len(id)-1])%10, Friends: map[string]contact{}}}, k, nil
 }

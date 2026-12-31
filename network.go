@@ -43,6 +43,8 @@ type node struct {
 	done   chan struct{}
 	mu     sync.Mutex
 	active *session
+	guided bool
+	permit candidate
 }
 
 func allowed(ip net.IP, lan bool) bool {
@@ -71,6 +73,10 @@ func (n *node) stop() {
 	}
 }
 func (n *node) emit(e event) {
+	if n.guided && e.from == "" && !strings.HasPrefix(e.text, "Online ") && !strings.HasPrefix(e.text, "Disconnected ") {
+		// Unsolicited handshake failures must not flood the menu.
+		return
+	}
 	select {
 	case n.events <- e:
 	case <-n.done:
@@ -105,7 +111,7 @@ func (n *node) connect(addr string) string {
 		}
 		return "Invalid address. Ask for a fresh /addr (private IPv4 only)"
 	}
-	if _, ok := n.snapshot().Friends[id.String()]; !ok {
+	if !n.approved(id.String()) {
 		return "Untrusted. Verify full ID out of band before /trust"
 	}
 	if n.current() != nil {
@@ -154,7 +160,7 @@ func (n *node) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCPAd
 	}
 	id := c.RemotePeer().String()
 	p := n.snapshot()
-	if _, ok := p.Friends[id]; !ok {
+	if !n.approved(id) {
 		n.emit(event{text: "Rejected untrusted peer"})
 		return
 	}
@@ -169,14 +175,9 @@ func (n *node) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCPAd
 	}
 	cancel()
 	s := &session{c, id, color, make(chan string, 8)}
-	n.mu.Lock()
-	_, trusted := n.snapshot().Friends[id]
-	if n.active != nil || !trusted {
-		n.mu.Unlock()
+	if !n.activate(s) {
 		return
 	}
-	n.active = s
-	n.mu.Unlock()
 	defer func() {
 		n.mu.Lock()
 		n.active = nil

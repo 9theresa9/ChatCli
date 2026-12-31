@@ -13,6 +13,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/p2p/security/noise"
 )
 
@@ -33,16 +34,46 @@ func start() error {
 	plain := flag.Bool("plain", os.Getenv("NO_COLOR") != "" || runtime.GOOS == "windows" && os.Getenv("WT_SESSION") == "", "ASCII without color")
 	still := flag.Bool("still", false, "disable blinking")
 	line := flag.Bool("line", false, "simple streaming console")
+	advanced := flag.Bool("advanced", false, "open manual command console")
 	flag.Parse()
+	if *advanced || *line || *lan != "" {
+		return run(*dir, *lan, *port, *plain, *still, *line, &launch{choice: 3})
+	}
+	for {
+		l := &launch{}
+		if _, err := tea.NewProgram(l, tea.WithAltScreen()).Run(); err != nil {
+			return err
+		}
+		if l.choice == 0 {
+			return nil
+		}
+		selected := ""
+		if l.choice == 1 {
+			selected = l.selected.ip.String()
+		}
+		if err := run(*dir, selected, *port, *plain, *still, false, l); err != nil {
+			return err
+		}
+		if !l.back {
+			return nil
+		}
+	}
+}
+func run(dir, lan string, port int, plain, still, line bool, l *launch) error {
+	guided := l.choice != 3
 	ip := "127.0.0.1"
-	if *lan != "" {
-		a := net.ParseIP(*lan)
+	if lan != "" {
+		a := net.ParseIP(lan)
 		if !private4(a) {
 			return fmt.Errorf("use a local private IPv4 address")
 		}
 		ip = a.String()
 	}
-	b, key, err := openBook(*dir)
+	load := openBook
+	if l.choice == 2 {
+		load = func(string) (*book, crypto.PrivKey, error) { return simulationBook() }
+	}
+	b, key, err := load(dir)
 	if err != nil {
 		return fmt.Errorf("cannot open identity or profile")
 	}
@@ -50,21 +81,31 @@ func start() error {
 	if err != nil {
 		return fmt.Errorf("Noise initialization failed")
 	}
-	ln, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", ip, *port))
+	ln, err := net.Listen("tcp4", fmt.Sprintf("%s:%d", ip, port))
 	if err != nil {
-		return fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, *port)
+		return fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
-	n := &node{book: b, secure: transport, ln: ln, port: *port, lan: *lan != "", events: make(chan event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
+	n := &node{guided: guided, book: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
 	defer n.stop()
 	go n.accept(ln, n.lan)
-	u := &console{node: n, plain: *plain || *line}
-	if *line {
+	u := &console{node: n, plain: plain || line}
+	if line {
 		return u.lines()
 	}
-	m := &model{console: u, animate: !*still && !*plain, height: 24, width: 80}
-	m.add(u.welcome())
-	m.add("/help  /friends  /local  /exit")
+	m := &model{console: u, animate: !still && !plain, height: 24, width: 80}
+	if guided {
+		r, e := discover(n, l.selected)
+		if e != nil {
+			return fmt.Errorf("无法启动附近发现，请检查所选网卡和端口，或选择高级模式。%w", e)
+		}
+		defer r.close()
+		m.easy = &guidedUI{radar: r}
+	} else {
+		m.add(u.welcome())
+		m.add("/help  /friends  /local  /exit")
+	}
 	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	l.back = m.back
 	return err
 }
 
@@ -92,6 +133,8 @@ func (u *console) lines() error {
 }
 
 type model struct {
+	easy *guidedUI
+	back bool
 	*console
 	animate       bool
 	height, width int
@@ -130,19 +173,43 @@ func (m *model) timer() tea.Cmd {
 	}
 	return tea.Tick(delay, func(time.Time) tea.Msg { return tick{} })
 }
-func (m *model) Init() tea.Cmd { return tea.Batch(m.wait, m.timer()) }
+func (m *model) Init() tea.Cmd {
+	if m.easy != nil {
+		return tea.Batch(m.wait, m.timer(), pulse())
+	}
+	return tea.Batch(m.wait, m.timer())
+}
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = v.Width
 		m.height = v.Height
+	case refresh:
+		m.scan(time.Time(v))
+		if m.easy.stage < chatting || m.easy.stage == remove {
+			return m, pulse()
+		}
+		return m, nil
 	case tick:
 		m.blink = !m.blink
 		return m, m.timer()
 	case event:
-		m.add(m.format(v))
+		if m.easy == nil || v.from != "" {
+			m.add(m.format(v))
+		} else if strings.HasPrefix(v.text, "Disconnected ") {
+			m.easy.stage = ended
+			m.easy.close()
+		} else {
+			m.scan(time.Now())
+		}
 		return m, m.wait
 	case tea.KeyMsg:
+		if v.Type == tea.KeyCtrlC || v.Type == tea.KeyCtrlD {
+			return m, tea.Quit
+		}
+		if m.easy != nil && (m.easy.stage != chatting || v.Type == tea.KeyEsc) {
+			return m, m.choose(v, time.Now())
+		}
 		switch v.Type {
 		case tea.KeyCtrlC, tea.KeyCtrlD:
 			return m, tea.Quit
@@ -164,6 +231,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if line == "/exit" {
 				return m, tea.Quit
 			}
+			if m.easy != nil && strings.HasPrefix(strings.TrimSpace(line), "/") {
+				m.add("按 Esc 返回首页，在高级模式中使用命令。")
+				break
+			}
 			m.add(m.command(line))
 		case tea.KeySpace, tea.KeyRunes:
 			r := v.Runes
@@ -180,11 +251,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 func (m *model) View() string {
+	if m.easy != nil && m.easy.stage != chatting {
+		return m.panel()
+	}
 	state := "offline"
 	if s := m.current(); s != nil {
 		state = "online #" + suffix(s.id)
 	}
 	title := "ChatCli  " + m.doll(m.snapshot().Color) + "  " + state + "  |  " + m.mode() + "  /help"
+	if m.easy != nil {
+		title = "ChatCli  " + m.doll(m.snapshot().Color) + "  已连接 " + nickname(m.easy.selected.id) + "   Esc 返回首页"
+	}
 	prompt := "> "
 	if !m.plain {
 		prompt = "❯ "

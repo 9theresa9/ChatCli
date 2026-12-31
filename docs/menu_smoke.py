@@ -1,0 +1,65 @@
+"""Linux PTY test of the default two-window flow. Requires pexpect."""
+import os
+import sys
+import tempfile
+
+import pexpect
+
+
+def start(folder):
+    p = pexpect.spawn(sys.argv[1], ["-dir", folder, "-still"],
+                      dimensions=(27, 100), encoding="utf-8", timeout=16,
+                      env=dict(os.environ, TERM="xterm-256color"))
+    p.expect("本机模拟")
+    p.send("2\r")
+    p.expect("我是")
+    return p
+
+
+def choose(p):
+    p.expect("待核对")
+    p.send("1\r")
+    p.expect("我的指纹")
+    fingerprint = r"[A-F0-9]{8}(?: [A-F0-9]{8}){3}"
+    parts = []
+    for _ in range(4):
+        p.expect(fingerprint)
+        parts.append(p.match[0])
+    p.expect("不一致")
+    return parts
+
+
+with tempfile.TemporaryDirectory() as folder:
+    a = start(folder)
+    b = start(folder)
+    try:
+        x = choose(a)
+        y = choose(b)
+        assert x == y[2:] + y[:2]
+        a.send("n")
+        a.expect("已拒绝")
+        a.send("1\r")
+        a.expect("不一致")
+        a.send("y")
+        a.expect("等待对方")
+        b.send("y")
+        for p in (a, b):
+            p.expect("回车发送")
+        a.send("你好朋友\r")
+        b.expect("你好朋友")
+        b.send("我收到啦\r")
+        a.expect("我收到啦")
+        a.send("\x1b")
+        a.expect("高级模式")
+        b.expect("会话已结束")
+        for p in (a, b):
+            p.sendcontrol("c")
+            p.expect(pexpect.EOF)
+            p.close()
+            assert p.exitstatus == 0
+        assert not os.listdir(folder)
+    finally:
+        for p in (a, b):
+            if p.isalive():
+                p.terminate(force=True)
+print("PASS menu, discovery, fingerprints, rejection, pairing, chat, exit")

@@ -7,6 +7,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.10.1
 	github.com/libp2p/go-libp2p v0.55.0
 	github.com/multiformats/go-multiaddr v0.16.1
+	golang.org/x/net v0.64.0
 )
 
 require (
