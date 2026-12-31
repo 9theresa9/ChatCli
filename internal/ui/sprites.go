@@ -190,7 +190,13 @@ func (a appearance) face(plain bool) string {
 	}
 	return paint(plain, a.ink(), sprites[a.Shape].face)
 }
-func (a appearance) portrait(plain bool) []string {
+
+// Use the original half-block art only when every row fits. The compact
+// portraits are separate drawings, never sampled from the large ones.
+func (a appearance) portrait(plain bool, columns, rows int) []string {
+	if full := portraits[sprites[a.Shape].name]; !plain && full != nil && columns >= 30 && rows >= len(full)/2 {
+		return a.blocks(full, 30)
+	}
 	s := sprites[a.Shape]
 	if s.pixels == nil {
 		return mascot(plain, a.tint())

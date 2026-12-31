@@ -65,21 +65,43 @@ func (l *launch) modeView(w, h, i int, display string) tea.View {
 	state := "Not connected"
 	if l.background != nil {
 		state = "Unlocked"
-		put(line-1, "  "+inboxStatus(l.background))
 	}
 	if line >= 10 && w >= 58 {
-		logo := l.look.portrait(l.plain)
-		for n, part := range logo {
-			put(1+n, "  "+part)
+		logo := l.look.portrait(l.plain, w-28, h-8)
+		if len(logo) > 10 {
+			// Compact only the selector spacing, never the face.
+			if line < len(logo) {
+				line, question, details, choice, footer = h-8, h-7, h-6, h-4, h-1
+			}
+			start := min(1, line-len(logo))
+			for n, part := range logo {
+				put(start+n, "  "+part)
+			}
+			side := func(row int, text string) { lines[start+row] += "    " + text }
+			side(4, paint(false, l.look.ink(), "ChatCli")+sep+ansi.Truncate(display, max(1, w-50), "..."))
+			side(5, "Local network"+sep+dim(state))
+			side(6, "Encrypted peer-to-peer chat")
+			side(8, "Change your name with "+accent("/name"))
+			side(9, "Type "+accent("/")+" to see all commands.")
+			if l.background != nil {
+				side(11, inboxStatus(l.background))
+			}
+		} else {
+			for n, part := range logo {
+				put(1+n, "  "+part)
+			}
+			lines[2] += "   " + paint(l.plain, l.look.ink(), "ChatCli") + sep + display
+			lines[3] += "   Local network" + sep + dim(state)
+			lines[4] += "   Encrypted peer-to-peer chat"
+			put(8, "  New: Give your companion a name with "+accent("/name"))
+			if l.companion != "" {
+				put(8, "  Your name is visible in messages. Change it with "+accent("/name"))
+			}
+			put(9, "  Type "+accent("/")+" to see all commands.")
+			if l.background != nil && line > 10 {
+				put(line-1, "  "+inboxStatus(l.background))
+			}
 		}
-		lines[2] += "   " + paint(l.plain, l.look.ink(), "ChatCli") + sep + display
-		lines[3] += "   Local network" + sep + dim(state)
-		lines[4] += "   Encrypted peer-to-peer chat"
-		put(8, "  New: Give your companion a name with "+accent("/name"))
-		if l.companion != "" {
-			put(8, "  Your name is visible in messages. Change it with "+accent("/name"))
-		}
-		put(9, "  Type "+accent("/")+" to see all commands.")
 	} else if line > 0 {
 		put(0, "  "+l.look.face(l.plain)+"  "+paint(l.plain, l.look.ink(), "ChatCli")+sep+display)
 		if line >= 4 {
@@ -88,6 +110,9 @@ func (l *launch) modeView(w, h, i int, display string) tea.View {
 		}
 		if line >= 6 {
 			put(4, "  Type / to see all commands.")
+		}
+		if l.background != nil && line >= 6 {
+			put(line-1, "  "+inboxStatus(l.background))
 		}
 	}
 	put(line, " "+accent(strings.Repeat(bar, max(0, w-3))))

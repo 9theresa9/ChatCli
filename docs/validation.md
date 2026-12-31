@@ -40,3 +40,9 @@
 - `TestPictureGate` 覆盖有效 PNG、JPG、JPEG、GIF 和普通附件，拒绝损坏、截断、格式不符、单边超限和总像素超限的图片。`TestRejectIncomingInvalidPicture` 验证摘要正确但解码失败的内容不能保存。`TestLegacyPictureOffer` 验证旧队列中被归为普通附件的图片不再自动邀请，旧档案不删除。
 - `docs/smoke.py` 和 `docs/room_smoke.py` 均使用标准 PNG 合成样本。两进程私聊与三终端群聊均验证无效图片不能确认发送、有效图片归入双方 Pictures 密文目录、重启后终端显示像素、导出内容逐字节相同。群聊另验证拒收方没有图片副本。
 - 上述结果来自 Linux 回环。没有复现 Windows 上的文件读取长度差异，程序只校验操作系统正常读取的原始内容。
+
+## 头像跨页面回归
+
+`go test -run TestDetailedPortraitOnHome ./internal/ui` 比较 80×24 和 122×30 预览、保存、展开三种状态的完整像素行。精细图占 30 列、16 行，选择器在高度不足时先收紧间隔，无法容纳才回退小图。
+
+在 Linux 安装 Python pexpect、Node 和可通过 NODE_PATH 加载的 @xterm/xterm 6.0.0 后，执行 `python3 docs/avatar_smoke.py ../chatcli`。可附加一个输出目录记录合成测试会话的终端单元格。脚本运行真实程序，依次检查十种造型的原色、换色、保存、重启、菜单、缩放和 32×10 纯文本。用 xterm.js 解释增量输出，比较头像块位置、字符及前景背景色，按黑底将默认背景与调色板黑色视为相同。字体与真实 Windows Terminal 仍需实机核对。

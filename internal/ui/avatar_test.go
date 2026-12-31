@@ -78,3 +78,40 @@ func TestLargePortraits(t *testing.T) {
 		}
 	}
 }
+
+func TestDetailedPortraitOnHome(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {122, 30}} {
+		for i, s := range sprites {
+			pixels := portraits[s.name]
+			if pixels == nil {
+				continue
+			}
+			for _, color := range []int{0, 9} {
+				a := appearance{Shape: i, Color: color}
+				l := launch{width: size[0], height: size[1], look: a, preview: a, companion: "seele"}
+				for _, state := range []string{"preview", "saved", "menu"} {
+					l.picking = state == "preview"
+					l.prompt = state == "saved"
+					l.notice = ""
+					if l.prompt {
+						l.notice = "Avatar selected. Saved locally."
+					}
+					v := l.View()
+					body := strings.ReplaceAll(v.Content, "\x1b[48;5;16;38;5;231m", "")
+					for y, line := range a.blocks(pixels, 30) {
+						if !strings.Contains(body, line) {
+							t.Errorf("%s %v %s tint=%d missing row %d", s.name, size, state, color, y)
+							break
+						}
+					}
+					if l.prompt && (v.Cursor == nil || v.Cursor.Y != l.height-3) {
+						t.Fatal("prompt moved")
+					}
+					if state == "menu" && !strings.Contains(body, "/local") {
+						t.Fatal("menu lost")
+					}
+				}
+			}
+		}
+	}
+}

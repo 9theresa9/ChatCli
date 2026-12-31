@@ -136,13 +136,24 @@ func (l *launch) welcome(w, h, i int) tea.View {
 		head += "  " + tint(muted, status)
 	}
 	var rows []string
-	if w >= 48 && h >= 16 {
-		name = tint(inks[i-1], ansi.Truncate(display, w-32, "..."))
+	available := h - 6
+	if l.help {
+		available -= 5
+	}
+	if l.notice != "" {
+		available -= 2
+	}
+	if matches, open := m.matches(homeActions); open {
+		available -= max(1, len(matches))
+	}
+	if w >= 48 && available >= 7 {
 		head = ""
-		logo := l.look.portrait(l.plain)
+		logo := l.look.portrait(l.plain, w-28, available)
+		margin := max(0, (len(logo)-7)/2)
+		name = tint(l.look.ink(), ansi.Truncate(display, max(2, w-ansi.StringWidth(logo[0])-21), "..."))
 		for n, part := range logo {
 			line := "  " + part
-			switch n {
+			switch n - margin {
 			case 1:
 				line += "    " + title
 			case 2:
@@ -164,7 +175,11 @@ func (l *launch) welcome(w, h, i int) tea.View {
 		footer = inboxStatus(l.background) + "   /lock"
 	}
 	if l.plain {
-		footer += "   Plain mode"
+		if w < 35 && l.background == nil {
+			footer = "Enter  Options   Plain"
+		} else {
+			footer += "   Plain mode"
+		}
 	}
 	if l.help {
 		footer = "Esc Back"

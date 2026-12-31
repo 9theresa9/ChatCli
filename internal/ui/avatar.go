@@ -56,6 +56,9 @@ func (l *launch) avatarKey(k tea.KeyPressMsg) {
 		l.look = *a
 		l.picking = false
 		l.notice = "Avatar selected. Saved locally."
+		if l.width < 34 {
+			l.notice = "Avatar saved."
+		}
 	case tea.KeyBackspace:
 		if len(l.digits) > 0 {
 			l.digits = l.digits[:len(l.digits)-1]
@@ -100,10 +103,7 @@ func (l *launch) avatarView(w, h int) tea.View {
 	}
 	if h >= 14 {
 		put(0, paint(l.plain, sky, "Choose an avatar"))
-		art := a.portrait(l.plain)
-		if big := portraits[sprites[a.Shape].name]; big != nil && !l.plain && w >= 34 && h >= 24 {
-			art = a.blocks(big, 30)
-		}
+		art := a.portrait(l.plain, w-4, h-8)
 		for i, s := range art {
 			put(2+i+max(0, (h-9-len(art))/2), s)
 		}
