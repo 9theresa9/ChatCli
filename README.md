@@ -1,121 +1,98 @@
-<h1 align="center">ChatCli · 同 Wi-Fi 终端聊天</h1>
+<h1 align="center">ChatCli</h1>
 
-<p align="center"><b>在终端里和同一 Wi-Fi 的朋友私聊、建群。关掉终端后，已解锁的私聊仍能收发。</b></p>
-<p align="center"><code>Go 1.26+</code> · <code>Bubble Tea</code> · <code>go-libp2p Noise</code> · Windows / Linux</p>
-<p align="center"><a href="#快速开始">快速开始</a> · <a href="#后台与退出">后台与退出</a> · <a href="#长期群聊">长期群聊</a> · <a href="#两台电脑聊天">两台电脑聊天</a> · <a href="#一个人先试试">一个人先试试</a> · <a href="#找不到对方">找不到对方</a> · <a href="docs/design.md">设计与验证</a></p>
+<p align="center"><b>Encrypted terminal chat for friends on the same Wi-Fi. Keep private chats running after you close the terminal.</b></p>
+<p align="center"><code>Go 1.26+</code> · <code>Bubble Tea</code> · <code>libp2p Noise</code> · Windows / Linux</p>
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#private-chat">Private chat</a> · <a href="#background-mode">Background mode</a> · <a href="#group-rooms">Group rooms</a> · <a href="#photos-and-files">Photos and files</a> · <a href="#privacy-and-backups">Privacy</a></p>
 
-## 快速开始
+## Quick start
 
-**Windows / VS Code**　把解压得到的 `chatcli.exe` 放在固定、可信的个人目录，例如 `%LOCALAPPDATA%\Programs\ChatCli`。在 Windows 的「编辑账户的环境变量」中编辑用户 **Path**，新增这个文件夹。重新打开终端；使用 VS Code 时请完整退出并重新启动。用 `where.exe chatcli` 检查实际路径，避免运行项目目录里碰巧同名的程序。
+**Windows and VS Code**
 
-**Linux**　把可执行文件 `chatcli` 放在已加入 PATH 的个人目录，例如 `~/.local/bin`。默认数据目录为 `$XDG_CONFIG_HOME/ChatCli`，未设置时用 `~/.config/ChatCli`，目录仅限当前用户访问。
+Put `chatcli.exe` in a trusted folder such as `%LOCALAPPDATA%\Programs\ChatCli`. Open **Edit environment variables for your account**, edit your user **Path**, and add that folder. Reopen your terminal. If you use VS Code, quit and restart the entire app. Run `where.exe chatcli` to check that the first match is the copy you installed.
 
-在任意项目的终端输入以下命令即可打开界面。后台未启动时会自动启动。
+**Linux**
+
+Place the executable in a directory on your PATH, such as `~/.local/bin`. Give it execute permission and name it `chatcli`.
+
+Run this command from any project directory.
 
 ```sh
 chatcli
 ```
 
-1. 双方选择 **Private chat**，设置各自的本机口令。按 F2 选择网卡，按[首次配对](#两台电脑聊天)核对指纹。
-2. 在私聊里输入 `/remember`，下次解锁时自动尝试匹配已授权的 Wi-Fi。无需配置服务器。
-3. 关闭终端后，在另一个项目中输入 `chatcli status`。看到 `running (private unlocked)` 表示私聊仍在运行。再次输入 `chatcli`，验证口令后从 `/chats` 继续。
+Use the arrow keys and Enter to choose a mode. Type `/` to browse commands, Tab to complete one, and Esc to go back. To send a message that starts with a slash, type two slashes, as in `//hello`.
 
-## 后台与退出
+**Try it on one computer.** Run `chatcli -foreground` in each of two terminals. Choose **Local test** in both, select the other window, compare fingerprints, and press **Y** on both sides. Test identities and messages disappear when you close the sessions.
 
-| 操作 | 结果 |
+## Private chat
+
+1. On both computers, choose **Private chat** and set a local passphrase. Each person keeps their own passphrase.
+2. Press **F2** and choose the Wi-Fi adapter connected to your trusted network. Select **Pair a new device** if prompted, then select each other.
+3. Compare **Your fingerprint** on each screen with **Their fingerprint** on the other. Check both full fingerprints in person. Press **Y** only if both match. Press **N** if anything differs.
+4. To reconnect automatically, run `/remember` on each device. After you unlock private chat, ChatCli checks the adapter, access point, and subnet. If the network changes or cannot be identified, select it manually. Use `/remember off` to revoke permission.
+
+Open `/chats` and choose a saved contact even when they're offline. ChatCli saves outgoing messages locally and retries when both devices are online, unlocked, and able to connect. Neither person needs to keep the conversation open.
+
+| Status | What it means |
 | --- | --- |
-| `chatcli start` | 只启动后台。首次启动处于锁定状态，不自动解锁 |
-| `chatcli status` | 查看运行和锁定状态，不显示联系人或消息 |
-| 关终端、退出 VS Code、`/quit` 或 Ctrl+C | 界面关闭，已解锁私聊继续收发。一次只允许一个交互窗口 |
-| 私聊或首页输入 `/lock` | 断开私聊、关闭私聊库，后台继续等待。群聊和本机模拟随界面关闭 |
-| 在命令行运行 `chatcli stop` | 关闭界面，等待后台停止通信并关闭数据库。更新或备份前请先执行 |
-| 注销或关机 | 不再收发。不会安装系统服务或开机自启 |
+| Pending | Your device saved the message. The recipient has not confirmed delivery. |
+| Delivered | The recipient's device confirmed that it saved the message. |
+| Read | The recipient explicitly marked the message as read, for example with `/read 12` for message 12. |
 
-默认纯 P2P。对方离线时可以写消息，**Pending** 表示只保存在你的设备上。双方同时在线、解锁并能互相连接后才会补送。电脑休眠、断网或系统策略结束后台进程时无法保持连接。
+Background delivery never marks a message as read. Older clients may not send receipts.
 
-需要独立前台窗口可用 `chatcli -foreground`。显式指定 `-dir`、`-advanced`、`-line`、`-lan` 或非零 `-port` 沿用旧版前台模式，关窗口即停止该会话。请勿让两个实例同时使用同一份已解锁的数据库。
+**Direct delivery is the default.** No account or server is required. If your computer shuts down while a message is pending, delivery waits until both devices reconnect. The optional [experimental mailbox](docs/mailbox.md) is off by default. ChatCli provides no hosted service. Only when both devices opt in and a message shows **Queued** can the recipient retrieve it while your computer is off, for up to seven days.
 
-## 常用操作
+## Background mode
 
-首页用 ↑ ↓ 预览 **Private chat**（加密私聊）、**Group room**（长期群聊）和 **Local test**（本机双窗口），回车进入。Esc 收起选项，在空输入框按 Esc 或回车重新展开。也可以随时在首页输入 **`/`**，用 ↑ ↓ 选命令，按回车执行。继续输入可过滤，Tab 补全，Esc 收起。
+Running `chatcli` starts the background process if needed and opens one interactive window. After closing the terminal, run `chatcli status` in another project. If it reports `running (private unlocked)`, private chat is still active. Run `chatcli` again and enter your passphrase to resume.
 
-| 想做什么 | 首页命令 |
+| Action | Effect |
 | --- | --- |
-| 和朋友建群、加入或打开上次的群 | `/room` |
-| 看已配对联系人、锁定私聊 | `/chats`、`/lock` |
-| 两台电脑私聊、同机试聊 | `/wifi`、`/local` |
-| 更改玩偶名字、切换外观、查看用法 | `/name`、`/avatar`、`/help` |
-| 手动连接、退出界面 | `/advanced`、`/quit` |
+| `chatcli start` | Start the background process without opening a window. A fresh session starts locked. |
+| `chatcli status` | Check whether ChatCli is running and private chat is unlocked. |
+| Close the terminal or VS Code, use `/quit`, or press Ctrl+C | Detach the interface. Unlocked private chats keep running. Group rooms and local tests close. |
+| `/lock` in private chat or on the home screen | Disconnect private chats and close their database. Leave the background process running. |
+| `chatcli stop` in a shell | Close the interface, wait for the database to close, and stop the background process. |
 
-聊天中也能输入 `/` 查看当前可用命令。`/home` 返回首页。要发以斜线开头的文字，请多打一条斜线，例如输入 `//你好` 会发出 `/你好`。配对时请以完整指纹为准。
+ChatCli installs no system service and does not start at boot. Sleep, shutdown, network loss, or system policies that terminate background processes can interrupt delivery.
 
-**返回与退出**　按 Esc 先收起命令、取消输入或关闭正在查看的内容。私聊和群聊口令页按 Esc 即可返回，无需回车。重复口令页会清空两次输入并回到首次设置。进入已保存的联系人对话后，按 Esc 先回列表。私聊回到首页后仍可后台收件，使用 `/lock` 锁定。群聊离开时锁定。
+Use `chatcli -foreground` for a standalone session. The legacy `-dir`, `-advanced`, `-line`, `-lan`, and nonzero `-port` options also run in the foreground. Avoid opening the same database in two processes.
 
-**换造型**　输入 `/avatar`，↑ ↓ 预览薄荷猫、机器人、企鹅、兔子、狐狸、青蛙、Yuki、Kuro、Momo 和原版玩偶。← → 切换十种颜色，A 恢复原配色，回车保存，Esc 取消。推荐至少 80×24 查看完整像素图。造型只保存在本机。**发送时的颜色**会用于私聊和群聊中的小头像、昵称与正文。原色模式按造型映射到十色之一，时间与回执用中性色。换色只影响之后发送的消息，已排队的消息保留发送时的颜色。旧版私聊记录未保存颜色时按普通文字显示。
+## Group rooms
 
-**给玩偶起名**　界面使用英文，输入仍支持中文。在首页输入 `/name Luna` 直接改名，或输入 `/name` 后按提示填写，回车保存，Esc 取消。名字限 1–24 个可显示字符，重启和换色后保留。**已认证私聊联系人能看到你的名字，群聊会随文字显示名字**，包括旧版已保存的名字。例如设置 `/name seele` 后，对方会看到设备代号和 `seele: 你好`。群里保留消息发送时的名字。名字在当前数据目录的 `companion.name` 中明文保存，附近设备发现广播不含名字。任何人都能使用同名，请核对设备指纹。
+Open `/room` and set a separate local room passphrase. Each data directory supports one room with up to **10 devices**, including yours.
 
-## 发图片和文件
+| Create or join | Find each other | Verify |
+| --- | --- | --- |
+| Choose **Create a room** and enter a name. | Select Wi-Fi and use `/invite` to choose the new member. | Compare both full fingerprints. |
+| Choose **Join a room**. | Select Wi-Fi and choose the owner. | Both people press **Y** to approve or **N** to cancel. |
 
-扩展名为 PNG、JPG、JPEG 或 GIF 的文件会在发送前校验。单边最多 8192 像素，总计最多 800 万像素，GIF 按首帧解码和预览。若出现 **Image rejected**，请检查文件格式和尺寸。校验失败不会发出邀请，也不会保存为普通附件。
+Use `/members` to see who's online. The owner can remove members. Authorized members can chat while the owner is offline. New members can sync messages sent after they joined. Catch-up requires an authorized device that still has the messages. Removal may take time to reach disconnected devices and cannot erase copies they already received.
 
-1. 进入私聊或群聊，在输入框键入 `/send`，按回车后拖入或粘贴本机文件绝对路径。也可直接输入 `/send "C:\Pictures\旅行 照片.jpg"`。
-2. 核对文件名、字节数和在线接收人数，输入 `/confirm` 发出邀请。群聊会邀请当前在线且支持文件的群成员。邀请只显示文件名和大小，不发送本机完整路径。
-3. 接收方核对设备和文件，按提示输入 `/accept 1` 接收或 `/decline 1` 拒绝，数字用当前邀请编号。传输中可用 `/cancel` 取消。每次一个文件，大小为 1 字节至 8 MiB。私聊每个联系人可以排队一个附件。确认后保存加密快照，重连时重新邀请，拒收后不会自动重发。群文件只邀请当时在线的成员，断线后需重新发送。
-4. `/files` 查看最近的附件，`/files 8` 查看截至第 8 个的列表。`/view 2` 在终端内预览第 2 张图，支持常见 PNG、JPEG、GIF。`/export 2` 明确导出普通明文副本至 `Exports`，不会自动打开或执行。
+Press **PgUp** or **PgDn** to browse history. Use `/tail -n 50` for recent messages, `/history 0` to hide earlier messages, or `/history --all` to browse everything in pages. These choices never delete records. Press Esc at the latest messages to lock the room. Reopen it with `/room` and choose how much history to display.
 
-真实私聊和群聊的文字与附件使用本机口令保护。默认 Windows 数据目录是 `%APPDATA%\ChatCli`，新内容按本机首次保存日期放入 `data/YYMMDD/Sent` 或 `Received` 下的 `Chat`、`Pictures`、`Files`。备份时先执行 `chatcli stop` 并关闭独立前台实例，完整保存整个数据目录。旧版已收到的明文文件仍在原处。本机测试 `/local` 只保留临时会话。
+## Photos and files
 
-## 长期群聊
+1. Type `/send` and paste or drag in an absolute path, or use `/send "C:\Pictures\Summer trip.jpg"`.
+2. Check the filename and size, then enter `/confirm`. The invitation shares the filename and size, keeping the source path private.
+3. The recipient chooses `/accept 1` or `/decline 1` using the invitation number shown. Use `/cancel` to cancel a transfer.
+4. Browse saved items with `/files`. Preview a supported image with `/view 2`. **`/export 2` creates a plaintext copy** under `Exports`.
 
-**升级前请关闭程序并备份数据目录**。首次打开旧群库会在完整验证后用事务建立加密索引。旧程序不能读取升级后的索引。
+Files must be 1 byte to 8 MiB. Private chat can queue one attachment per contact. Room transfers go only to online members who accept. Resend interrupted room transfers manually. PNG, JPEG, and GIF files must decode successfully and fit within 8,192 pixels per side and 8 million pixels total. GIF previews show the first frame.
 
-首页输入 `/room` 并回车。每人设置自己的本机口令，至少 8 个字符，建议用较长的随机口令。**口令不用告诉群友，忘记后无法恢复本机记录。**
+## Privacy and backups
 
-| ① 创建或加入 | ② 找到彼此 | ③ 核对并聊天 |
-| :--- | :--- | :--- |
-| 群主选 **1 Create a room**，输入群名 | 选同一 Wi-Fi 的网卡，用 `/invite` 选择新人 | 当面交叉核对两组完整指纹 |
-| 新人选 **2 Join a room** | 选 Wi-Fi 网卡，再选群主 | 两人确认一致才按 **Y**，有差异按 **N** |
+- Use a long, unique passphrase of at least eight characters. **Lost passphrases cannot be recovered.** Private chats and rooms use separate identities and encrypted local archives.
+- Wi-Fi discovery advertises your public device ID, color, and connection port. Your chosen name travels with messages. Names and colors can be copied. Verify identities by fingerprint.
+- Set a display name with `/name Luna`. Use `/avatar` to choose a character and color. Characters stay local. Messages keep the color you chose when you sent them. The display name is stored in plaintext in `companion.name`.
+- Protect the entire data directory, including device keys, settings, and any exported or older plaintext files. The default is `%APPDATA%\ChatCli` on Windows and `$XDG_CONFIG_HOME/ChatCli` or `~/.config/ChatCli` on Linux.
+- Before upgrading or backing up, run `chatcli stop`, close standalone sessions, and copy the entire directory. Older versions cannot read an upgraded room index.
 
-- 按回车发消息，`/members` 看成员和在线状态，**PgUp / PgDn** 翻历史。`/tail -n 50` 和 `/history 50` 取最近 50 条；`/history 0` 从此刻开始看，`/history --all` 恢复全部分页浏览。`/history` 向上翻页，`/history --help`、`/tail --help` 和 `/send --help` 查看用法。群主可在成员页按编号核对并移除成员。
-- 在最新消息页按 **Esc** 锁定并返回首页。下次运行 `/room` 输入口令后，选择 **Show no history**、**Last 50**（默认）、**Custom count** 或 **All**。数量只影响本次回看，不删记录。再选网络继续聊天或选 **3 Open offline** 离线查看。退出程序只会下线。
-- 每个数据目录保存一个群，上限 10 台设备，含自己。群主离线时其他已授权成员仍能聊天。新人只同步加入后对应名单版本的消息。
-- 本机保存成功不代表送达。双方或仍保存消息的授权成员需要再次同时在线才能补齐。已收到的记录无法远程收回，断网时撤销不会立即传遍所有设备。
+## Troubleshooting
 
-想在一台电脑试群聊？分别运行 `chatcli.exe -dir demo-a` 和 `chatcli.exe -dir demo-b`，都输入 `/room`。创建或加入后，在网络选择页都选 **2 Local room**。这两个目录会保存加密记录。
+If a friend doesn't appear, check that both devices use the same mode and network. Guest Wi-Fi, client isolation, or multicast restrictions can block discovery. Use `/advanced` and `/help` for manual connections. To revoke trust, check `/friends` and use `/forget` followed by the full peer ID.
 
-## 两台电脑聊天
+For terminals with limited color support, try `chatcli -plain`. Use `chatcli -color always` to force color or `chatcli -still` to disable animation.
 
-**已经配对**　首页选 **Private chat**，解锁后直接用 ↑ ↓ 选好友，按回车打开对话。朋友不在线也能发文字、图片和文件，无需重新配对。列表按最近会话排序，同名时请核对设备 ID 后缀。
-
-**首次配对**　双方打开 **Private chat**，设置各自的本机私聊口令。选 **Enable Wi-Fi / pair device**，选可信网卡后按回车。如果已有联系人，选 **Pair a new device**。两人各自在附近设备列表按编号选择对方。也可以从首页直接输入 `/wifi`。私聊与长期群使用独立口令、档案和设备身份。
-
-聊天时用左右方向键移动光标，**Ctrl+U** 清空草稿。
-
-默认自动检测终端颜色。若窗口里只有黑白字符，在支持颜色的终端运行 `chatcli.exe -color always`。用 `-plain` 选择无色和简化符号，用 `-still` 关闭动画。
-
-选择网卡后，ChatCli 会向局域网发布公开设备 ID、颜色和连接端口。请选择可信网络，注意区分 Wi-Fi、虚拟网卡和 VPN。
-
-**怎么核对？** 你屏幕上的「Your fingerprint」应与朋友的「Their fingerprint」逐组相同，反过来也一样。名字和颜色可能被冒用。只要有一处不同就按 **N** 拒绝。双方确认后自动连接。按 **Esc** 逐级返回首页，已启用 Wi-Fi 的私聊继续后台收件。输入 `/lock` 断开并锁定私聊，或用 `/quit` 关闭界面。
-
-**不想每次选网卡？**　双方各自在可信 Wi-Fi 上按一次 F2 选择网卡，在私聊中输入 `/remember`。以后从 **Private chat** 或 `/chats` 解锁，程序会检查网卡、接入点和网段。匹配时自动连接已核验的联系人，不用填服务器地址。换网或无法识别时请手动选择。输入 `/remember off` 撤销自动连接，回首页用 `/lock` 锁定私聊。
-
-**朋友不在线也能写。**　从联系人列表选朋友，待发文字和确认发送的附件会加密保存在本机。默认直连需要两人同时在线、解锁并能在局域网互相发现。可以关机，等下次双方都在线再补送。对方不必打开你的对话，附件仍需确认才下载。
-
-**可选实验功能**　[离线信箱](docs/mailbox.md) 默认关闭，未提供托管服务。仅双方已启用、信箱可用且显示 **Queued** 时，朋友才有机会在你关机后从信箱收取该条消息，最长保留七天。仅限私聊。
-
-附近设备页按 **C** 也可进入联系人列表。原有 `/chats 1` 等命令仍可使用。私聊用 `/history 20` 看最近 20 条，`/earlier 30` 看截至第 30 条的记录。
-
-**消息状态**　新版按发送设备的时间显示本地日期和时间，旧消息时间未知。Pending 表示本机已保存，Delivered 表示对端已确认保存。收到文字后输入 `/read 12` 明确标记第 12 条已读。仅打开窗口、后台收件、接受文件都不会自动标记。群消息显示发送当时其他成员的送达和已读人数，已读回执只发给原作者。旧版本可能没有回执，建议双方一起升级。
-
-## 一个人先试试
-
-在同一台电脑打开两个窗口，分别运行 `chatcli -foreground`。两个窗口都输入 `/local`，各选列表里的另一位，核对后分别按 **Y**。模拟只使用本机回环地址，临时身份和好友不会保存。
-
-## 找不到对方
-
-- 确认两人使用相同模式，群主邀请时按 **F2**。等几秒钟。访客网络、设备隔离或组播限制可能阻止发现，即使两台电脑连着同名 Wi-Fi。
-- 输入 `/advanced` 后可输入 `/help` 查看手动连接命令，用 `/color 1` 到 `/color 10` 更改同一套消息颜色。详见[手动连接](docs/design.md#手动连接)。
-- 需要撤销私聊信任时，请在 `/advanced` 查看 `/friends`，用 `/forget 完整ID` 移除。程序不会修改系统防火墙或安全设置。
-
-源码构建可在项目根目录运行 `go build -trimpath -buildvcs=false -o chatcli.exe .`，Linux 将输出名改为 `chatcli`。详见[群聊安全与验证](docs/rooms.md)。
+To build from source with Go 1.26 or later, run `go build -trimpath -buildvcs=false -o chatcli.exe .` in the repository root. On Linux, use `-o chatcli`.
