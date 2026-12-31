@@ -1,0 +1,199 @@
+package chat
+
+import (
+	"bytes"
+	"github.com/9theresa9/ChatCli/internal/identity"
+	"github.com/9theresa9/ChatCli/internal/network"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func checkRoom(t *testing.T, e error) {
+	t.Helper()
+	if e != nil {
+		t.Fatal(e)
+	}
+}
+func eventuallyRoom(t *testing.T, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(24 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatal("mesh timeout")
+}
+func online(r *Room) int {
+	n := 0
+	for _, m := range r.View(0).Members {
+		if m.Online {
+			n++
+		}
+	}
+	return n
+}
+
+type station struct {
+	*Room
+	dir string
+	t   *testing.T
+}
+
+func (s *station) start() {
+	r, e := OpenRoom(s.dir, []byte("test password"), !HasRoom(s.dir), 0)
+	checkRoom(s.t, e)
+	s.Room = r
+	checkRoom(s.t, r.Start(network.Adapter{}))
+}
+func (s *station) stop() {
+	if s.Room != nil {
+		checkRoom(s.t, s.Close())
+		s.Room = nil
+	}
+}
+func node(t *testing.T) *station {
+	s := &station{nil, t.TempDir(), t}
+	t.Cleanup(s.stop)
+	s.start()
+	return s
+}
+func invite(t *testing.T, a, b *station) {
+	t.Helper()
+	if !a.Confirm(b.self) || !b.Confirm(a.self) {
+		t.Fatal("permission")
+	}
+	eventuallyRoom(t, func() bool { return b.View(0).Owner == a.self })
+}
+func TestRoomLifecycle(t *testing.T) {
+	a := node(t)
+	checkRoom(t, a.Create("可信群"))
+	checkRoom(t, a.Send("入群前秘密"))
+	b := node(t)
+	b.Confirm(a.self)
+	time.Sleep(2300 * time.Millisecond)
+	if b.View(0).Owner != "" {
+		t.Fatal("unapproved")
+	}
+	invite(t, a, b)
+	checkRoom(t, b.Send("加入后第一条"))
+	eventuallyRoom(t, func() bool { return a.View(0).Total == 2 })
+	c := node(t)
+	invite(t, a, c)
+	eventuallyRoom(t, func() bool { return online(a.Room) == 3 && online(b.Room) == 3 && online(c.Room) == 3 })
+	if b.View(0).Total != 1 || c.View(0).Total != 0 {
+		t.Fatal("pre-join leak")
+	}
+	if b.Remove(c.self) == nil {
+		t.Fatal("non-owner removal")
+	}
+	a.stop()
+	eventuallyRoom(t, func() bool { return online(b.Room) == 2 })
+	checkRoom(t, b.Send("群主离线"))
+	eventuallyRoom(t, func() bool { return c.View(0).Total == 1 })
+	b.stop()
+	checkRoom(t, c.Send("离线补齐"))
+	c.stop()
+	a.start()
+	b.start()
+	c.start()
+	eventuallyRoom(t, func() bool { return a.View(0).Total == 4 && b.View(0).Total == 3 && c.View(0).Total == 2 })
+	c.mu.Lock()
+	m := c.posts[0]
+	e := c.record(m)
+	m.Text = "伪造"
+	bad := c.record(m)
+	m.Seq += 100
+	forged := c.record(m)
+	c.mu.Unlock()
+	if e != nil || bad == nil || forged == nil || c.View(0).Total != 2 {
+		t.Fatal("replay or forgery")
+	}
+	checkRoom(t, a.Remove(c.self))
+	eventuallyRoom(t, func() bool { return len(b.View(0).Members) == 2 && online(b.Room) == 2 && online(c.Room) == 1 })
+	checkRoom(t, b.Send("撤销后秘密"))
+	eventuallyRoom(t, func() bool { return a.View(0).Total == 5 })
+	if c.View(0).Total != 2 {
+		t.Fatal("revoked delivery")
+	}
+}
+func TestRoomLegacyIsolation(t *testing.T) {
+	d := t.TempDir()
+	_, _, e := identity.Open(d)
+	checkRoom(t, e)
+	f := filepath.Join(d, "device.key")
+	old, e := os.ReadFile(f)
+	checkRoom(t, e)
+	r, e := OpenRoom(d, []byte("legacy test password"), true, 8)
+	checkRoom(t, e)
+	checkRoom(t, r.Create("不写入明文"))
+	checkRoom(t, r.Send("测试中文记录"))
+	key := bytes.Clone(r.meta.Key)
+	checkRoom(t, r.Close())
+	after, e := os.ReadFile(f)
+	checkRoom(t, e)
+	if !bytes.Equal(old, after) || bytes.Equal(key, old) {
+		t.Fatal("legacy changed")
+	}
+	disk, e := os.ReadFile(filepath.Join(d, "room.db"))
+	checkRoom(t, e)
+	for _, b := range [][]byte{key, []byte("不写入明文"), []byte("测试中文记录"), []byte(r.self)} {
+		if bytes.Contains(disk, b) {
+			t.Fatal("plaintext")
+		}
+	}
+}
+func TestTenRooms(t *testing.T) {
+	if testing.Short() {
+		t.Skip("ten loopback nodes")
+	}
+	a := node(t)
+	checkRoom(t, a.Create("十人"))
+	all := []*station{a}
+	for i := 1; i < 10; i++ {
+		b := node(t)
+		invite(t, a, b)
+		all = append(all, b)
+	}
+	eventuallyRoom(t, func() bool {
+		for _, s := range all {
+			if online(s.Room) != 10 {
+				return false
+			}
+		}
+		return true
+	})
+	for _, s := range all {
+		checkRoom(t, s.Send("十人互发"))
+	}
+	eventuallyRoom(t, func() bool {
+		for _, s := range all {
+			if s.View(0).Total != 10 {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+func TestOfflineDuringInvite(t *testing.T) {
+	owner := node(t)
+	checkRoom(t, owner.Create("邀请"))
+	b := node(t)
+	invite(t, owner, b)
+	checkRoom(t, b.Send("旧消息"))
+	eventuallyRoom(t, func() bool { return owner.View(0).Total == 1 })
+	b.stop()
+	c := node(t)
+	invite(t, owner, c)
+	owner.stop()
+	b.start()
+	eventuallyRoom(t, func() bool { return online(b.Room) == 2 && online(c.Room) == 2 })
+	checkRoom(t, b.Send("新消息"))
+	eventuallyRoom(t, func() bool { return c.View(0).Total > 0 })
+	v := c.View(0)
+	if v.Total != 1 || v.Posts[0].Text != "新消息" {
+		t.Fatal("history boundary")
+	}
+}

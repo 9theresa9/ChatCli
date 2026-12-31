@@ -13,3 +13,5 @@ profile-*
 /bin/
 /dist/
 __pycache__/
+room.db
+.room-*

@@ -1,0 +1,188 @@
+// Package history stores opaque, authenticated records. Only the room owner
+// of a Store calls its methods, serially, after the user unlocks it.
+package history
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+	"unicode/utf8"
+
+	bolt "go.etcd.io/bbolt"
+	"golang.org/x/crypto/argon2"
+	"golang.org/x/crypto/chacha20poly1305"
+)
+
+const bucket = "ChatCli/room/v1"
+const MaxRecords = 50000
+
+var ErrLocked = errors.New("口令错误或群记录损坏，未解锁")
+
+type Store struct {
+	db    *bolt.DB
+	key   []byte
+	count uint64
+}
+
+func seal(key []byte, name string, data []byte) []byte {
+	a, _ := chacha20poly1305.NewX(key)
+	n := make([]byte, a.NonceSize())
+	rand.Read(n)
+	return a.Seal(n, n, data, []byte(bucket+"/"+name))
+}
+func open(key []byte, name string, data []byte) ([]byte, error) {
+	a, _ := chacha20poly1305.NewX(key)
+	n := a.NonceSize()
+	if len(data) < n+a.Overhead() {
+		return nil, ErrLocked
+	}
+	b, e := a.Open(nil, data[:n], data[n:], []byte(bucket+"/"+name))
+	if e != nil {
+		return nil, ErrLocked
+	}
+	return b, nil
+}
+func derive(pass, salt []byte) []byte { return argon2.IDKey(pass, salt, 3, 64*1024, 2, 32) }
+
+// Create requires an absent path. Unlock must never initialize an empty or
+// corrupted database. Creation publishes a fully initialized file in one link.
+func Create(path string, pass, meta []byte) (*Store, error) {
+	if utf8.RuneCount(pass) < 8 || len(pass) > 512 || !utf8.Valid(pass) {
+		return nil, errors.New("请设置至少 8 个字符的口令")
+	}
+	f, e := os.CreateTemp(filepath.Dir(path), ".room-*")
+	if e != nil {
+		return nil, e
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if e = f.Close(); e != nil {
+		return nil, e
+	}
+	db, e := bolt.Open(tmp, 0600, nil)
+	if e != nil {
+		return nil, e
+	}
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	wrap := derive(pass, salt)
+	defer clear(wrap)
+	key := make([]byte, 32)
+	rand.Read(key)
+	defer clear(key)
+	e = db.Update(func(tx *bolt.Tx) error {
+		b, e := tx.CreateBucket([]byte(bucket))
+		if e != nil {
+			return e
+		}
+		if e = b.Put([]byte("unlock"), append(salt, seal(wrap, "unlock", key)...)); e != nil {
+			return e
+		}
+		if e = b.Put([]byte("count"), seal(key, "count", make([]byte, 8))); e != nil {
+			return e
+		}
+		return b.Put([]byte("meta"), seal(key, "meta", meta))
+	})
+	ce := db.Close()
+	if e != nil {
+		return nil, e
+	}
+	if ce != nil {
+		return nil, ce
+	}
+	if e = os.Link(tmp, path); e != nil {
+		return nil, e
+	}
+	s, _, e := Unlock(path, pass, nil)
+	return s, e
+}
+func Unlock(path string, pass []byte, visit func([]byte) error) (*Store, []byte, error) {
+	st, e := os.Lstat(path)
+	if e != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return nil, nil, ErrLocked
+	}
+	db, e := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
+	if e != nil {
+		return nil, nil, errors.New("无法打开群记录，请检查文件及其他窗口")
+	}
+	s := &Store{db: db}
+	var meta []byte
+	e = db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(bucket))
+		if b == nil {
+			return ErrLocked
+		}
+		h := b.Get([]byte("unlock"))
+		if len(h) != 88 {
+			return ErrLocked
+		}
+		k := derive(pass, h[:16])
+		defer clear(k)
+		var err error
+		s.key, err = open(k, "unlock", h[16:])
+		if err != nil || len(s.key) != 32 {
+			return ErrLocked
+		}
+		meta, err = open(s.key, "meta", b.Get([]byte("meta")))
+		if err != nil {
+			return err
+		}
+		c, err := open(s.key, "count", b.Get([]byte("count")))
+		if err != nil || len(c) != 8 {
+			return ErrLocked
+		}
+		s.count = binary.BigEndian.Uint64(c)
+		if s.count > MaxRecords || b.Stats().KeyN != int(s.count)+3 {
+			return ErrLocked
+		}
+		for i := uint64(1); i <= s.count; i++ {
+			name := fmt.Sprintf("msg/%d", i)
+			p, err := open(s.key, name, b.Get([]byte(name)))
+			if err != nil {
+				return err
+			}
+			if visit != nil {
+				err = visit(p)
+			}
+			clear(p)
+			if err != nil {
+				return ErrLocked
+			}
+		}
+		return nil
+	})
+	if e != nil {
+		s.Close()
+		clear(meta)
+		return nil, nil, ErrLocked
+	}
+	return s, meta, nil
+}
+func (s *Store) SaveMeta(meta []byte) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket([]byte(bucket)).Put([]byte("meta"), seal(s.key, "meta", meta))
+	})
+}
+func (s *Store) Append(data []byte) error {
+	if s.count >= MaxRecords {
+		return errors.New("群记录已达上限")
+	}
+	i := s.count + 1
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(bucket))
+		name := fmt.Sprintf("msg/%d", i)
+		if e := b.Put([]byte(name), seal(s.key, name, data)); e != nil {
+			return e
+		}
+		return b.Put([]byte("count"), seal(s.key, "count", binary.BigEndian.AppendUint64(nil, i)))
+	})
+	if err == nil {
+		s.count = i
+	}
+	return err
+}
+func (s *Store) Close() error { clear(s.key); return s.db.Close() }

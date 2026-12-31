@@ -1,5 +1,7 @@
 # 设计与验证
 
+长期群聊的成员授权、消息同步、加密存储和验证见[群聊设计](rooms.md)。以下原有会话、协议和设备文件说明适用于一对一模式。
+
 ## 模块与状态归属
 
 ```mermaid
@@ -7,6 +9,7 @@ flowchart LR
   Main["main.go · 参数和退出"] --> UI["internal/ui · 菜单与消息显示"]
   UI --> Chat["internal/chat · 会话与配对"]
   UI -->|网卡列表与地址校验| Net["internal/network · 发现、TCP、Noise、帧"]
+  Chat --> Store["internal/history · 群记录、口令封装和事务"]
   Chat --> Net
   Chat --> Book["internal/identity · 设备与好友簿"]
   UI --> Text["internal/textsafe · 可显示文本校验"]

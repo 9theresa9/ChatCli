@@ -74,7 +74,7 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			l.avatar = i
 			l.picking = false
-			l.notice = "已选择。进入 Wi-Fi 或高级模式时保存。"
+			l.notice = "已选择。进入群聊、Wi-Fi 或高级模式时保存。"
 			return l, nil
 		}
 		if l.options != nil {
@@ -93,11 +93,11 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err != nil {
 				l.notice = "系统未能列出全部网卡，请检查网络设置。"
 			}
-		case 2, 3:
+		case 2, 3, 4:
 			l.choice = i
 			return l, tea.Quit
 		default:
-			l.notice = "请输入 1、2 或 3，按回车继续"
+			l.notice = "请输入 1 到 4，按回车继续"
 		}
 	}
 	return l, nil

@@ -53,6 +53,9 @@ func Run(o Options) error {
 }
 
 func run(o Options, l *launch) error {
+	if l.choice == 4 {
+		return runRoom(o, l)
+	}
 	cfg := chat.Config{Color: l.avatar, Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice != 3, Simulation: l.choice == 2, Adapter: l.selected}
 	if l.choice == 1 {
 		cfg.LAN = l.selected.IP.String()
@@ -195,30 +198,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.easy != nil && (m.easy.stage != chatting || v.Code == tea.KeyEsc) {
 			return m, m.choose(v, time.Now())
 		}
-		if v.String() == "ctrl+u" {
-			m.input = nil
-			m.pos = 0
-			m.overflow = false
-			return m, nil
-		}
 		switch v.Code {
-		case tea.KeyLeft:
-			m.pos = max(0, m.pos-1)
-		case tea.KeyRight:
-			m.pos = min(len(m.input), m.pos+1)
-		case tea.KeyHome:
-			m.pos = 0
-		case tea.KeyEnd:
-			m.pos = len(m.input)
-		case tea.KeyBackspace:
-			if m.pos > 0 {
-				m.input = append(m.input[:m.pos-1], m.input[m.pos:]...)
-				m.pos--
-			}
-		case tea.KeyDelete:
-			if m.pos < len(m.input) {
-				m.input = append(m.input[:m.pos], m.input[m.pos+1:]...)
-			}
 		case tea.KeyEnter:
 			line := string(m.input)
 			m.pos = 0
@@ -253,9 +233,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.add(m.command(line))
 			}
 		default:
-			if v.Text != "" {
-				m.insert(v.Text)
-			}
+			m.edit(v)
 		}
 	}
 	return m, nil
@@ -345,4 +323,36 @@ func compose(m *model, title string, rows []string, prompt string) tea.View {
 	v := screen(strings.Join(lines, "\n"), true)
 	v.Cursor.X = ansi.StringWidth(prompt + left)
 	return v
+}
+
+func (m *model) edit(v tea.KeyPressMsg) {
+	if v.String() == "ctrl+u" {
+		m.input = nil
+		m.pos = 0
+		m.overflow = false
+		return
+	}
+	switch v.Code {
+	case tea.KeyLeft:
+		m.pos = max(0, m.pos-1)
+	case tea.KeyRight:
+		m.pos = min(len(m.input), m.pos+1)
+	case tea.KeyHome:
+		m.pos = 0
+	case tea.KeyEnd:
+		m.pos = len(m.input)
+	case tea.KeyBackspace:
+		if m.pos > 0 {
+			m.input = append(m.input[:m.pos-1], m.input[m.pos:]...)
+			m.pos--
+		}
+	case tea.KeyDelete:
+		if m.pos < len(m.input) {
+			m.input = append(m.input[:m.pos], m.input[m.pos+1:]...)
+		}
+	default:
+		if v.Text != "" {
+			m.insert(v.Text)
+		}
+	}
 }

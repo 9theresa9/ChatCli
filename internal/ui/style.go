@@ -115,8 +115,8 @@ func (l *launch) View() tea.View {
 		if h >= 22 {
 			spacing = 2
 		}
-		labels := []string{"同一 Wi-Fi 聊天", "本机模拟", "高级模式"}
-		hints := []string{"和身边的朋友配对", "在两个窗口里试聊", "手动连接与好友管理"}
+		labels := []string{"同一 Wi-Fi 聊天", "本机模拟", "高级模式", "长期群聊"}
+		hints := []string{"和身边的朋友配对", "在两个窗口里试聊", "手动连接与好友管理", "创建、加入或打开上次的群"}
 		for i, label := range labels {
 			line := "  " + tint(sky, strconv.Itoa(i+1)) + "   " + label
 			if w >= 52 {
@@ -128,13 +128,13 @@ func (l *launch) View() tea.View {
 		if w >= 40 {
 			foot += "         Esc 退出"
 		}
-		put(start+spacing*3, foot)
+		put(start+spacing*4, foot)
 		if w >= 64 && h >= 20 {
 			strip := "  "
 			for i := 1; i <= 10; i++ {
 				strip += mini(l.plain, i) + " "
 			}
-			put(start+spacing*3+2, strip)
+			put(start+spacing*4+2, strip)
 		}
 	}
 	if l.notice != "" {

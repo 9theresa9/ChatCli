@@ -89,6 +89,7 @@ type Radar struct {
 	once   sync.Once
 	rx, tx *net.UDPConn
 	dst    *net.UDPAddr
+	group  bool
 	mu     sync.Mutex
 	nearby []Candidate
 	failed bool
@@ -135,8 +136,29 @@ func (r *Radar) observe(c Candidate) {
 // Simulation uses exactly two loopback UDP ports. LAN uses one multicast
 // membership and a separate sender pinned to the selected source IP.
 func Discover(a Adapter, self string, port, color int) (*Radar, error) {
-	r := &Radar{}
-	if a.prefix == nil {
+	return discover(a, self, port, color, false)
+}
+func DiscoverRoom(a Adapter, self string, port, color int) (*Radar, error) {
+	return discover(a, self, port, color, true)
+}
+
+const roomPort = 47940
+
+func discover(a Adapter, self string, port, color int, group bool) (*Radar, error) {
+	r := &Radar{group: group}
+	if group && a.prefix == nil {
+		for i := 0; i < 10; i++ {
+			c, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: roomPort + i})
+			if e == nil {
+				r.rx = c
+				r.tx = c
+				break
+			}
+		}
+		if r.rx == nil {
+			return nil, fmt.Errorf("本机群聊端口已满")
+		}
+	} else if a.prefix == nil {
 		for i := 0; i < 2; i++ {
 			ip := net.IPv4(127, 0, 0, 1)
 			c, e := net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: discoveryPort + 1 + i})
@@ -152,6 +174,9 @@ func Discover(a Adapter, self string, port, color int) (*Radar, error) {
 		}
 	} else {
 		r.dst = &net.UDPAddr{IP: net.IPv4(239, 255, 73, 21), Port: discoveryPort}
+		if group {
+			r.dst.Port = roomPort + 10
+		}
 		var err error
 		r.rx, err = net.ListenMulticastUDP("udp4", &a.Interface, r.dst)
 		if err != nil {
@@ -180,7 +205,13 @@ func Discover(a Adapter, self string, port, color int) (*Radar, error) {
 func (r *Radar) loop(a Adapter, self string, data []byte) {
 	var buf [113]byte
 	for {
-		if _, err := r.tx.WriteToUDP(data, r.dst); err != nil {
+		if r.group && a.prefix == nil {
+			for i := 0; i < 10; i++ {
+				if _, e := r.tx.WriteToUDP(data, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: roomPort + i}); e != nil {
+					return
+				}
+			}
+		} else if _, err := r.tx.WriteToUDP(data, r.dst); err != nil {
 			break
 		}
 		until := time.Now().Add(2 * time.Second)
