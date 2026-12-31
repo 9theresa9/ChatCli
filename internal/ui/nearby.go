@@ -41,9 +41,11 @@ func (m *model) scan(now time.Time) {
 	}
 	if s := m.Current(); s != nil {
 		g.stage = chatting
+		g.selected.ID, g.selected.Color = s.ID, s.Color
+		m.blink = false
 
 		m.input = nil
-		m.add("已连接 " + chat.Nickname(s.ID) + "。输入文字后按回车发送，Esc 返回首页。")
+		m.add(paint(m.plain, muted, "  输入文字，回车发送"))
 		return
 	}
 	var failed bool

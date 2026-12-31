@@ -14,6 +14,7 @@ import (
 )
 
 type Config struct {
+	Color              int
 	Dir, LAN           string
 	Port               int
 	Guided, Simulation bool
@@ -48,6 +49,10 @@ func Open(cfg Config) (*Client, error) {
 	}
 	n := &Client{adapter: cfg.Adapter, guided: guided, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
 
+	if cfg.Color != 0 && !n.SetColor(cfg.Color) {
+		ln.Close()
+		return nil, fmt.Errorf("无法保存玩偶选择")
+	}
 	if guided {
 		r, e := network.Discover(cfg.Adapter, b.Self.String(), ln.Addr().(*net.TCPAddr).Port, b.Snapshot().Color)
 		if e != nil {

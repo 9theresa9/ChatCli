@@ -27,13 +27,15 @@ func Run(o Options) error {
 	if o.Advanced || o.Line || o.LAN != "" {
 		return run(o, &launch{choice: 3})
 	}
+	avatar := 0
 	notice := ""
 	for {
-		l := &launch{notice: notice}
+		l := &launch{notice: notice, plain: o.Plain, avatar: avatar}
 		notice = ""
 		if _, err := tea.NewProgram(l, colors(o.Plain)).Run(); err != nil {
 			return err
 		}
+		avatar = l.avatar
 		if l.choice == 0 {
 			return nil
 		}
@@ -51,7 +53,7 @@ func Run(o Options) error {
 }
 
 func run(o Options, l *launch) error {
-	cfg := chat.Config{Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice != 3, Simulation: l.choice == 2, Adapter: l.selected}
+	cfg := chat.Config{Color: l.avatar, Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice != 3, Simulation: l.choice == 2, Adapter: l.selected}
 	if l.choice == 1 {
 		cfg.LAN = l.selected.IP.String()
 	}
@@ -162,10 +164,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tick:
+		if m.easy != nil && m.easy.stage == chatting {
+			m.blink = false
+			return m, nil
+		}
 		m.blink = !m.blink
 		return m, m.timer()
 	case chat.Event:
-		if m.easy == nil || v.From != "" {
+		if m.easy != nil && v.From != "" {
+			if _, ok := m.Sender(v.From, v.Color); ok {
+				m.add("  " + m.doll(v.Color) + " " + chat.Nickname(v.From) + " > " + v.Text)
+			}
+		} else if m.easy == nil {
 			m.add(m.format(v))
 		} else if v.Kind == chat.Disconnected {
 			m.easy.stage = ended
@@ -231,7 +241,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				switch m.Send(line) {
 				case "":
-					m.add(m.doll(m.Snapshot().Color) + " 我 > " + line)
+					m.add("  " + m.doll(m.Snapshot().Color) + " 我 > " + line)
 				case "Queue full":
 					m.add("消息队列已满，请稍后重试。")
 				case "Invalid text":
@@ -261,11 +271,14 @@ func (m *model) View() tea.View {
 	}
 	title := "ChatCli  " + m.doll(m.Snapshot().Color) + "  " + state + "  |  " + m.mode() + "  /help"
 	if m.easy != nil {
-		title = "ChatCli  " + m.doll(m.Snapshot().Color) + "  已连接 " + chat.Nickname(m.easy.selected.ID) + "   Esc 返回首页"
+		title = "  " + m.doll(m.easy.selected.Color) + "  " + chat.Nickname(m.easy.selected.ID) + "    " + paint(m.plain, sky, "已连接")
+		if m.width >= 52 {
+			title += "    " + paint(m.plain, muted, "Esc 返回首页")
+		}
 	}
 	prompt := "> "
 	if !m.plain {
-		prompt = "❯ "
+		prompt = paint(false, sky, "❯ ")
 	}
 	if m.overflow {
 		prompt = "Ctrl+U > "
@@ -315,8 +328,19 @@ func compose(m *model, title string, rows []string, prompt string) tea.View {
 	if h > 1 {
 		lines[0] = ansi.Truncate(title, width, "")
 	}
-	count := min(len(rows), max(0, h-2))
-	copy(lines[max(0, h-1-count):], rows[len(rows)-count:])
+	bottom := h - 1
+	if h >= 5 {
+		bottom--
+		lines[bottom] = rule(m.plain, m.width)
+	}
+	top := 1
+	if h >= 8 {
+		top = 2
+	}
+	count := min(len(rows), max(0, bottom-top))
+	if count > 0 {
+		copy(lines[top:bottom], rows[len(rows)-count:])
+	}
 	lines[h-1] = prompt + left + right
 	v := screen(strings.Join(lines, "\n"), true)
 	v.Cursor.X = ansi.StringWidth(prompt + left)

@@ -2,23 +2,28 @@ package ui
 
 import (
 	tea "charm.land/bubbletea/v2"
-	"fmt"
+
 	"github.com/9theresa9/ChatCli/internal/network"
-	"github.com/9theresa9/ChatCli/internal/textsafe"
+
 	"strconv"
 	"strings"
 )
 
 type launch struct {
-	back           bool
-	choice         int
-	options        []network.Adapter
-	selected       network.Adapter
-	digits, notice string
+	back, plain, picking  bool
+	width, height, avatar int
+	choice                int
+	options               []network.Adapter
+	selected              network.Adapter
+	digits, notice        string
 }
 
 func (l *launch) Init() tea.Cmd { return nil }
 func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if size, ok := msg.(tea.WindowSizeMsg); ok {
+		l.width, l.height = size.Width, size.Height
+		return l, nil
+	}
 	k, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return l, nil
@@ -26,8 +31,20 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if k.String() == "ctrl+c" || k.String() == "ctrl+d" {
 		return l, tea.Quit
 	}
+	if l.options == nil && strings.EqualFold(k.Text, "c") {
+		l.picking = true
+		l.notice = ""
+		l.digits = ""
+		return l, nil
+	}
 	switch k.Code {
 	case tea.KeyEsc:
+		if l.picking {
+			l.picking = false
+			l.notice = ""
+			l.digits = ""
+			return l, nil
+		}
 		if l.options == nil {
 			l.choice = 0
 			return l, tea.Quit
@@ -50,6 +67,16 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		i, _ := strconv.Atoi(l.digits)
 		l.digits = ""
 		l.notice = ""
+		if l.picking {
+			if i < 1 || i > 10 {
+				l.notice = "请输入 1 到 10"
+				return l, nil
+			}
+			l.avatar = i
+			l.picking = false
+			l.notice = "已选择。进入 Wi-Fi 或高级模式时保存。"
+			return l, nil
+		}
 		if l.options != nil {
 			if i < 1 || i > len(l.options) {
 				l.notice = "请选择列表中的网卡编号"
@@ -74,26 +101,4 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return l, nil
-}
-
-func (l *launch) View() tea.View {
-	var b strings.Builder
-	b.WriteString("\n  [o^o]   ChatCli     选编号后按回车\n\n")
-	if l.options == nil {
-		b.WriteString("  1   同一 Wi-Fi 聊天     两台电脑各选一次\n\n  2   本机模拟            在两个窗口都选 2\n\n  3   高级模式            手动连接、管理好友与颜色\n\n  默认未联网   Esc 退出\n")
-	} else {
-		b.WriteString("  选择本机 Wi-Fi 网卡   Esc 返回\n  开启后会在此局域网发送公开设备 ID、颜色和端口。\n  请确认网卡名称，勿误选 VPN 或虚拟网卡。\n\n")
-		for i, a := range l.options {
-			name := a.Interface.Name
-			if !textsafe.Printable(name, 80) {
-				name = fmt.Sprintf("网卡 #%d", a.Interface.Index)
-			}
-			fmt.Fprintf(&b, "  %d   %s   %s\n", i+1, name, a.IP)
-		}
-		if len(l.options) == 0 {
-			b.WriteString("  未找到可用私网网卡，请检查 Wi-Fi。可返回选 3 手动连接。\n")
-		}
-	}
-	fmt.Fprintf(&b, "\n  %s\n  > %s", l.notice, l.digits)
-	return screen(b.String(), true)
 }

@@ -11,9 +11,6 @@ import (
 	"strings"
 )
 
-var faces = []string{"[o^o]", "{v.v}", "<u_u>", "(=w=)", "[+.+]", "{*o*}", "<^v^>", "(o_O)", "[x-x]", "{~w~}"}
-var inks = []int{81, 210, 120, 221, 177, 215, 45, 207, 150, 111}
-
 type console struct {
 	*chat.Client
 	plain, blink bool
@@ -27,7 +24,7 @@ func (u *console) doll(i int) string {
 	if u.plain {
 		return face
 	}
-	return fmt.Sprintf("\033[38;5;%dm%s\033[0m", inks[i-1], face)
+	return paint(false, inks[i-1], face)
 }
 
 func (u *console) format(e chat.Event) string {
