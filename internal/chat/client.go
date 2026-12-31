@@ -5,6 +5,7 @@ import (
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
+	"github.com/9theresa9/ChatCli/internal/transfer"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"net"
@@ -47,7 +48,7 @@ func Open(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
-	n := &Client{adapter: cfg.Adapter, guided: guided, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
+	n := &Client{Files: transfer.New(dir), adapter: cfg.Adapter, guided: guided, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
 
 	if cfg.Color != 0 && !n.SetColor(cfg.Color) {
 		ln.Close()
@@ -86,6 +87,7 @@ type session struct {
 	out   chan string
 }
 type Client struct {
+	Files   *transfer.Hub
 	adapter network.Adapter
 	devices *identity.Book
 	radar   *network.Radar
@@ -213,7 +215,12 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 	}()
 	n.emit(Event{Kind: Connected, Text: fmt.Sprintf("Online %s (color %d)", id, color)})
 
-	network.Pump(c, s.out, func(body string) { n.emit(Event{Kind: Message, From: id, Text: body, Color: color}) })
+	var files *transfer.Link
+	if network.SupportsFiles(c) {
+		files = n.Files.Attach(id)
+		defer files.Close()
+	}
+	network.Pump(c, s.out, func(body string) { n.emit(Event{Kind: Message, From: id, Text: body, Color: color}) }, files)
 }
 
 func (n *Client) Address() string {

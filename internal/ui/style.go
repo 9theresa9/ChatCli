@@ -64,7 +64,7 @@ func (l *launch) View() tea.View {
 		w, h = 80, 24
 	}
 	lines := make([]string, h)
-	idx := max(1, l.avatar)
+	idx := l.look.tint()
 	put := func(row int, text string) {
 		if row >= 0 && row < h-2 {
 			lines[row] = text
@@ -88,17 +88,7 @@ func (l *launch) View() tea.View {
 			put(4, "  No adapters found. Check Wi-Fi.")
 		}
 	case l.picking:
-		put(0, "  "+tint(sky, "Choose an avatar")+"    Esc Back")
-		for i := 1; i <= 10; i++ {
-			row := 2 + (i-1)%5
-			col := fmt.Sprintf("  %2d  %s    ", i, mini(l.plain, i))
-			if row < h-2 {
-				put(row, lines[row]+col)
-			}
-		}
-		if h >= 11 {
-			put(h-4, "  Choose 1-10 and press Enter")
-		}
+		return l.avatarView(w, h)
 	default:
 		return l.welcome(w, h, idx)
 	}
@@ -122,7 +112,7 @@ func (l *launch) welcome(w, h, i int) tea.View {
 	m.width, m.height = w, h
 	tint := func(c int, s string) string { return paint(l.plain, c, s) }
 	if l.renaming {
-		rows := []string{"  Use 1-24 characters.", "  Stored locally. Never sent.", "  Enter Save   Esc Cancel"}
+		rows := []string{"  Use 1-24 characters.", "  Visible to chat recipients.", "  Enter Save   Esc Cancel"}
 		if l.notice != "" {
 			rows = append(rows, "  "+l.notice)
 		}
@@ -132,18 +122,21 @@ func (l *launch) welcome(w, h, i int) tea.View {
 	if display == "" {
 		display = companionNames[i-1]
 	}
+	if !l.prompt && l.notice == "" {
+		return l.modeView(w, h, i, display)
+	}
 	name := tint(inks[i-1], ansi.Truncate(display, max(2, w-19), "..."))
 	title := tint(sky, "ChatCli")
 	status := "Offline"
-	head := "  " + mini(l.plain, i) + "  " + title + "  " + name
+	head := "  " + l.look.face(l.plain) + "  " + title + "  " + name
 	if ansi.StringWidth(head)+len(status)+2 < w {
 		head += "  " + tint(muted, status)
 	}
 	var rows []string
-	if w >= 39 && h >= 14 {
-		name = tint(inks[i-1], ansi.Truncate(display, w-29, "..."))
+	if w >= 48 && h >= 16 {
+		name = tint(inks[i-1], ansi.Truncate(display, w-32, "..."))
 		head = ""
-		logo := mascot(l.plain, i)
+		logo := l.look.portrait(l.plain)
 		for n, part := range logo {
 			line := "  " + part
 			switch n {
@@ -163,7 +156,7 @@ func (l *launch) welcome(w, h, i int) tea.View {
 	if l.notice != "" {
 		rows = append(rows, "", "  "+l.notice)
 	}
-	footer := "Ready"
+	footer := "Enter  Chat options"
 	if l.plain {
 		footer += "   Plain mode"
 	}

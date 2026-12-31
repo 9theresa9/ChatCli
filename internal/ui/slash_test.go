@@ -11,6 +11,7 @@ import (
 func TestSlashHome(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {32, 10}, {24, 8}} {
 		l := &launch{width: size[0], height: size[1]}
+		l.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 		v := l.View()
 		if strings.Contains(v.Content, "Local test") || !strings.Contains(v.Content, "Type / for commands") || v.Cursor.Y != l.height-3 {
 			t.Fatal("home")

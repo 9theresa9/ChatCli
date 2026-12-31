@@ -10,16 +10,19 @@ import (
 )
 
 type launch struct {
-	editor                model
-	dir, companion        string
-	renaming              bool
-	help                  bool
-	back, plain, picking  bool
-	width, height, avatar int
-	choice                int
-	options               []network.Adapter
-	selected              network.Adapter
-	digits, notice        string
+	editor               model
+	prompt               bool
+	mode                 int
+	dir, companion       string
+	renaming             bool
+	help                 bool
+	back, plain, picking bool
+	width, height        int
+	look, preview        appearance
+	choice               int
+	options              []network.Adapter
+	selected             network.Adapter
+	digits, notice       string
 }
 
 func (l *launch) Init() tea.Cmd { return nil }
@@ -30,6 +33,7 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	home := l.options == nil && !l.picking
 	if paste, ok := msg.(tea.PasteMsg); ok && home {
+		l.prompt = true
 		l.editor.insert(paste.Content)
 		return l, nil
 	}
@@ -40,12 +44,36 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if k.String() == "ctrl+c" || k.String() == "ctrl+d" {
 		return l, tea.Quit
 	}
+	if l.picking {
+		l.avatarKey(k)
+		return l, nil
+	}
 	if l.renaming {
 		l.nameKey(k)
 		return l, nil
 	}
 	if home {
 		m := &l.editor
+		if !l.prompt {
+			switch k.Code {
+			case tea.KeyUp:
+				l.mode = (l.mode + len(modes) - 1) % len(modes)
+			case tea.KeyDown:
+				l.mode = (l.mode + 1) % len(modes)
+			case tea.KeyEnter:
+				return l.route(modes[l.mode].command)
+			case tea.KeyEsc:
+				l.prompt = true
+			default:
+				if k.Text == "" {
+					return l, nil
+				}
+				l.prompt = true
+			}
+			if k.Text == "" {
+				return l, nil
+			}
+		}
 		if name, handled := m.slash(k, homeActions); handled {
 			if name != "" {
 				return l.route(name)
@@ -65,6 +93,12 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return l, tea.Quit
 		case tea.KeyEnter:
+			if len(m.input) == 0 && !m.overflow {
+				l.help = false
+				l.notice = ""
+				l.prompt = false
+				return l, nil
+			}
 			line := string(m.input)
 			if m.overflow {
 				line = ""
@@ -78,12 +112,7 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch k.Code {
 	case tea.KeyEsc:
-		if l.picking {
-			l.picking = false
-			l.notice = ""
-			l.digits = ""
-			return l, nil
-		}
+
 		l.options = nil
 		l.digits = ""
 		l.notice = ""
@@ -102,16 +131,7 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		i, _ := strconv.Atoi(l.digits)
 		l.digits = ""
 		l.notice = ""
-		if l.picking {
-			if i < 1 || i > 10 {
-				l.notice = "Enter a number from 1 to 10"
-				return l, nil
-			}
-			l.avatar = i
-			l.picking = false
-			l.notice = "Avatar selected. Open a room, Wi-Fi chat or advanced mode to save."
-			return l, nil
-		}
+
 		if l.options != nil {
 			if i < 1 || i > len(l.options) {
 				l.notice = "Enter an adapter number"
@@ -126,6 +146,7 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (l *launch) route(name string) (tea.Model, tea.Cmd) {
+	l.prompt = true
 	l.notice = ""
 	l.help = false
 	if value, ok := strings.CutPrefix(name, "/name "); ok {
@@ -148,6 +169,7 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	case "/room", "4":
 		l.choice = 4
 	case "/avatar":
+		l.preview = l.look
 		l.picking = true
 	case "/help":
 		l.help = true

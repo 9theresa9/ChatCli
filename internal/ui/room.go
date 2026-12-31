@@ -34,7 +34,6 @@ type roomUI struct {
 	editor               model
 	room                 *chat.Room
 	dir                  string
-	color                int
 	fresh, back, started bool
 	page                 roomPage
 	confirmation         []byte
@@ -45,7 +44,7 @@ type roomUI struct {
 }
 
 func runRoom(o Options, l *launch) error {
-	u := &roomUI{dir: o.Dir, color: l.avatar, fresh: !chat.HasRoom(o.Dir), editor: model{console: &console{plain: o.Plain}, width: 80, height: 24}}
+	u := &roomUI{dir: o.Dir, fresh: !chat.HasRoom(o.Dir), editor: model{console: &console{name: loadName(o.Dir), plain: o.Plain}, width: 80, height: 24}}
 	_, e := tea.NewProgram(u, colors(o.Plain)).Run()
 	clear(u.editor.input)
 	clear(u.confirmation)
@@ -106,7 +105,15 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return u, tea.Quit
 		}
 		if u.page == talking {
+			if u.room != nil && m.pathMode {
+				return u, m.pathKey(v, u.room.Files)
+			}
 			if name, handled := m.slash(v, u.actions()); handled {
+				if u.room != nil {
+					if cmd, ok := m.fileCommand(u.room.Files, name); ok {
+						return u, cmd
+					}
+				}
 				switch name {
 				case "":
 					return u, nil
@@ -258,7 +265,7 @@ func (u *roomUI) unlock() {
 			return
 		}
 	}
-	r, e := chat.OpenRoom(u.dir, pass, u.fresh, u.color)
+	r, e := chat.OpenRoom(u.dir, pass, u.fresh, 0)
 	if e != nil {
 		u.note = "Cannot unlock. Check your passphrase, files and other sessions."
 		return
@@ -337,7 +344,7 @@ func (u *roomUI) enter(line string) {
 		if strings.TrimSpace(line) == "" {
 			return
 		}
-		if u.room.Send(unescape(line)) != nil {
+		if u.room.Send(named(u.editor.name, unescape(line))) != nil {
 			u.note = "Not saved. Check message length or disk space."
 		} else {
 			u.end = 0
@@ -488,6 +495,9 @@ func (u *roomUI) View() tea.View {
 	}
 	width := max(1, m.width-1)
 	if u.page == talking {
+		if u.room != nil {
+			lines = m.fileRows(lines, u.room.Files)
+		}
 		return m.commandView(title, lines, u.actions(), status)
 	}
 	rows := strings.Split(ansi.Hardwrap(strings.Join(lines, "\n"), width, true), "\n")

@@ -3,8 +3,12 @@ package network
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/9theresa9/ChatCli/internal/transfer"
+	"github.com/libp2p/go-libp2p/p2p/net/upgrader"
+
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -50,7 +54,7 @@ func Listen(ip string, port int) (net.Listener, error) {
 type Transport struct{ secure *noise.Transport }
 
 func New(key crypto.PrivKey) (*Transport, error) {
-	t, err := noise.New(noise.ID, key, nil)
+	t, err := noise.New(noise.ID, key, []upgrader.StreamMuxer{{ID: fileMux}})
 	if err != nil {
 		return nil, err
 	}
@@ -102,36 +106,72 @@ func Exchange(c net.Conn, ownColor int) (int, error) {
 	return color, nil
 }
 
-func Pump(c net.Conn, out <-chan string, receive func(string)) {
+// Noise negotiates our text/file multiplexing capability. A legacy peer
+// with no common extension continues using only the original text frames.
+const fileMux = "/chatcli/text-file/1"
+
+func SupportsFiles(c net.Conn) bool {
+	s, ok := c.(sec.SecureConn)
+	return ok && s.ConnState().StreamMultiplexer == fileMux
+}
+func Pump(c net.Conn, out <-chan string, receive func(string), files *transfer.Link) {
 	finished := make(chan struct{})
 	defer close(finished)
 	go func() {
 		defer c.Close()
 		var seq uint64
+		var ticks <-chan time.Time
+		if files != nil {
+			t := time.NewTicker(15 * time.Millisecond)
+			defer t.Stop()
+			ticks = t.C
+		}
 		for {
+			var body string
 			select {
 			case <-finished:
 				return
 			case text := <-out:
-				seq++
-				c.SetWriteDeadline(time.Now().Add(timeout))
-				if writeFrame(c, fmt.Sprintf("%d/%s", seq, text)) != nil {
+				body = "/" + text
+			case <-ticks:
+				p := files.Next()
+				if p == nil {
+					continue
+				}
+				data, err := json.Marshal(p)
+				if err != nil {
 					return
 				}
+				body = ":" + string(data)
+			}
+			seq++
+			c.SetWriteDeadline(time.Now().Add(timeout))
+			if writeLimited(c, strconv.FormatUint(seq, 10)+body, wireLimit) != nil {
+				return
 			}
 		}
 	}()
-	var count int
+	var count, fileCount int
 	start := time.Now()
 	for seq := uint64(1); ; seq++ {
 		c.SetReadDeadline(time.Now().Add(30 * time.Minute))
-		msg, err := readFrame(c)
+		msg, err := readLimited(c, wireLimit)
 		if err != nil {
 			return
 		}
 		if time.Since(start) >= time.Second {
 			start = time.Now()
 			count = 0
+			fileCount = 0
+		}
+		if body, ok := strings.CutPrefix(msg, strconv.FormatUint(seq, 10)+":"); ok {
+			fileCount++
+			var p transfer.Packet
+			if files == nil || fileCount > 100 || json.Unmarshal([]byte(body), &p) != nil {
+				return
+			}
+			files.Receive(&p)
+			continue
 		}
 		count++
 		body, ok := decodeMessage(msg, seq)
@@ -142,8 +182,11 @@ func Pump(c net.Conn, out <-chan string, receive func(string)) {
 	}
 }
 
-func writeFrame(w io.Writer, s string) error {
-	if len(s) > MaxText+21 {
+const wireLimit = 18 << 10
+
+func writeFrame(w io.Writer, s string) error { return writeLimited(w, s, MaxText+21) }
+func writeLimited(w io.Writer, s string, limit int) error {
+	if len(s) > limit {
 		return errors.New("oversized frame")
 	}
 	buf := make([]byte, len(s)+2)
@@ -156,13 +199,14 @@ func writeFrame(w io.Writer, s string) error {
 	return err
 }
 
-func readFrame(r io.Reader) (string, error) {
+func readFrame(r io.Reader) (string, error) { return readLimited(r, MaxText+21) }
+func readLimited(r io.Reader, limit int) (string, error) {
 	var header [2]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return "", err
 	}
 	size := binary.BigEndian.Uint16(header[:])
-	if size == 0 || size > MaxText+21 {
+	if size == 0 || int(size) > limit {
 		return "", errors.New("bad frame length")
 	}
 	data := make([]byte, size)

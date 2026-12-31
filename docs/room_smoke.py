@@ -1,5 +1,6 @@
 """Linux PTY regression. Use in an isolated test environment with pexpect and pyte."""
 import os
+from pathlib import Path
 import re
 import secrets
 import sys
@@ -22,8 +23,13 @@ class Window:
                                   env=dict(os.environ, TERM="xterm-256color"))
         self.screen = pyte.Screen(80, 24)
         self.stream = pyte.Stream(self.screen)
-        self.wait("Type / for commands")
-        self.line("/room")
+        self.wait("How would you like to chat?")
+        if new and self.path.endswith("/b"):
+            self.line("/name seele")
+            self.wait("Name saved")
+            self.line("/room")
+        else:
+            self.line("\x1b[B" if new else "/room")
         self.wait("Passphrase >")
         self.line(self.secret)
         if new:
@@ -101,6 +107,29 @@ with tempfile.TemporaryDirectory() as root:
     invite(a, c)
     for w in [a, b, c]:
         assert ("入群前内容" in w.wait("3/3 online")) == (w is a)
+    runs = 3 if "--bench" in sys.argv else 1
+    data = bytes(range(256)) * (8192 if runs > 1 else 1024)
+    for n in range(1, runs+1):
+        file = Path(root) / f"群 文件{n}.bin"
+        file.write_bytes(data)
+        b.line('/send "'+str(file)+'"')
+        b.wait("2 online peer")
+        b.line("/confirm")
+        for w in [a, c]:
+            assert root not in w.wait(f"/accept {n}")
+        c.line(f"/decline {n}")
+        start = time.monotonic()
+        a.line(f"/accept {n}")
+        a.wait("Saved:")
+        end = time.monotonic()
+        b.wait("1 delivered, 1 declined")
+        assert not (Path(c.path)/"Received").exists()
+        assert [p.read_bytes() for p in Path(a.path).glob("Received/*/"+file.name)] == [data]
+        print(f"run={n} bytes={len(data)} accept_to_saved={end-start:.3f}s", flush=True)
+    if runs > 1:
+        for w in (a,b,c):
+            w.stop()
+        sys.exit(0)
     a.line("/members")
     a.wait("Remove member #")
     a.proc.send("\x1b")
@@ -113,7 +142,7 @@ with tempfile.TemporaryDirectory() as root:
     c.line("群主离线")
     assert "你好朋友" in b.wait("群主离线")
     b.proc.send("\r")
-    c.wait("你好朋友")
+    c.wait("seele: 你好朋友")
     b.line("/private-test")
     b.wait("Unknown command")
     b.line("//测试斜线")
@@ -124,7 +153,7 @@ with tempfile.TemporaryDirectory() as root:
     a.line("2")
     b.open()
     b.line("2")
-    a.wait("你好朋友")
+    a.wait("seele: 你好朋友")
     a.wait("群主离线")
     a.stop()
     b.stop()

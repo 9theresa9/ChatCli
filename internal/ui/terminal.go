@@ -27,15 +27,13 @@ func Run(o Options) error {
 	if o.Advanced || o.Line || o.LAN != "" {
 		return run(o, &launch{choice: 3})
 	}
-	avatar := 0
 	notice := ""
 	for {
-		l := &launch{dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, avatar: avatar}
+		l := &launch{prompt: notice != "", dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
 		notice = ""
 		if _, err := tea.NewProgram(l, colors(o.Plain)).Run(); err != nil {
 			return err
 		}
-		avatar = l.avatar
 		if l.choice == 0 {
 			return nil
 		}
@@ -56,7 +54,7 @@ func run(o Options, l *launch) error {
 	if l.choice == 4 {
 		return runRoom(o, l)
 	}
-	cfg := chat.Config{Color: l.avatar, Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice != 3, Simulation: l.choice == 2, Adapter: l.selected}
+	cfg := chat.Config{Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice != 3, Simulation: l.choice == 2, Adapter: l.selected}
 	if l.choice == 1 {
 		cfg.LAN = l.selected.IP.String()
 	}
@@ -65,7 +63,7 @@ func run(o Options, l *launch) error {
 		return err
 	}
 	defer n.Close()
-	u := &console{Client: n, plain: o.Plain || o.Line}
+	u := &console{Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
 	if o.Line {
 		return u.lines()
 	}
@@ -105,8 +103,10 @@ func (u *console) lines() error {
 }
 
 type model struct {
-	easy *guidedUI
-	back bool
+	pathMode bool
+	fileNote string
+	easy     *guidedUI
+	back     bool
 	*console
 	animate        bool
 	height, width  int
@@ -149,10 +149,7 @@ func (m *model) timer() tea.Cmd {
 }
 
 func (m *model) Init() tea.Cmd {
-	if m.easy != nil {
-		return tea.Batch(m.wait, m.timer(), pulse())
-	}
-	return tea.Batch(m.wait, m.timer())
+	return tea.Batch(m.wait, m.timer(), pulse())
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -161,8 +158,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = v.Width
 		m.height = v.Height
 	case refresh:
+		if m.easy == nil || m.easy.stage == chatting {
+			return m, pulse()
+		}
 		m.scan(time.Time(v))
-		if m.easy.stage != chatting && m.easy.stage != ended {
+		if m.easy.stage != ended {
 			return m, pulse()
 		}
 		return m, nil
@@ -196,7 +196,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		if m.easy == nil || m.easy.stage == chatting {
+			if m.pathMode {
+				return m, m.pathKey(v, m.Files)
+			}
 			if name, handled := m.slash(v, m.actions()); handled {
+				if cmd, ok := m.fileCommand(m.Files, name); ok {
+					return m, cmd
+				}
 				switch name {
 				case "":
 					return m, nil
@@ -239,13 +245,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if strings.TrimSpace(line) == "" {
 					break
 				}
+				line = named(m.name, line)
 				switch m.Send(line) {
 				case "":
 					m.add("  " + m.doll(m.Snapshot().Color) + " Me > " + line)
 				case "Queue full":
 					m.add("Send queue full. Try again shortly.")
 				case "Invalid text":
-					m.add("Use printable text up to 4096 bytes.")
+					m.add("Use printable text up to 4096 bytes including your name.")
 				default:
 					m.add("Disconnected. Return home.")
 				}
@@ -276,7 +283,7 @@ func (m *model) View() tea.View {
 	}
 	width := max(1, m.width-1)
 	rows := strings.Split(ansi.Hardwrap(strings.Join(m.history, "\n"), width, true), "\n")
-	return m.commandView(title, rows, m.actions(), "Enter to send   // Send a slash")
+	return m.commandView(title, m.fileRows(rows, m.Files), m.actions(), "Enter to send   // Send a slash")
 }
 func (m *model) insert(text string) {
 	if !textsafe.Printable(text, network.MaxText) || len(string(m.input))+len(text) > network.MaxText {

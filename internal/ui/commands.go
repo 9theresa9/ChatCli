@@ -14,6 +14,7 @@ import (
 type console struct {
 	*chat.Client
 	plain, blink bool
+	name         string
 }
 
 func (u *console) doll(i int) string {
@@ -128,6 +129,7 @@ func (u *console) command(line string) string {
 	} else if strings.HasPrefix(args[0], "/") {
 		return help
 	}
+	line = named(u.name, line)
 	if err := u.Send(line); err != "" {
 		return err
 	}

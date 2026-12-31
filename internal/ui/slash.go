@@ -12,7 +12,7 @@ type actionItem struct{ name, description string }
 var homeActions = []actionItem{
 	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Create or open a room"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"},
 }
-var chatActions = []actionItem{{"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
+var chatActions = []actionItem{{"/send", "Send a file or picture"}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/view", "View last received image"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
 var advancedActions = append([]actionItem{
 	{"/status", "Connection status"}, {"/friends", "List friends"}, {"/addr", "Show address"}, {"/color", "Change color"}, {"/lan", "Choose adapter"}, {"/local", "Listen locally"}, {"/connect", "Connect to address"}, {"/disconnect", "Disconnect"}, {"/trust", "Trust a verified peer"}, {"/forget", "Remove friend"},
 }, chatActions...)
@@ -98,6 +98,9 @@ func (m *model) slash(k tea.KeyPressMsg, items []actionItem) (string, bool) {
 }
 
 func (m *model) commandView(title string, rows []string, items []actionItem, status string) tea.View {
+	if m.pathMode {
+		return compose(m, title, append(rows, "Paste or drop a path. Enter preview   Esc cancel"), "Path > ")
+	}
 	edit := *m
 	w, h := max(1, m.width), max(1, m.height)
 	prompt := paint(m.plain, sky, "❯ ")

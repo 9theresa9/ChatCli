@@ -1,0 +1,89 @@
+package ui
+
+import (
+	tea "charm.land/bubbletea/v2"
+	"github.com/9theresa9/ChatCli/internal/transfer"
+	"github.com/charmbracelet/x/ansi"
+	"strconv"
+	"strings"
+)
+
+// A path prompt consumes all editor input, including leading slashes. A path
+// can never become a message, even on overflow or when a peer disconnects.
+func (m *model) pathKey(k tea.KeyPressMsg, files *transfer.Hub) tea.Cmd {
+	var cmd tea.Cmd
+	switch k.Code {
+	case tea.KeyEsc:
+	case tea.KeyEnter:
+		if m.overflow {
+			m.fileNote = "Invalid path"
+		} else {
+			cmd = m.prepare(files, string(m.input))
+		}
+	default:
+		m.edit(k)
+		return nil
+	}
+	m.pathMode = false
+	m.clearDraft()
+	return cmd
+}
+
+type fileRead struct{}
+
+func (m *model) prepare(files *transfer.Hub, path string) tea.Cmd {
+	m.fileNote = ""
+	work, err := files.Prepare(path)
+	if err != nil {
+		m.fileNote = err.Error()
+		return nil
+	}
+	return func() tea.Msg { work(); return fileRead{} }
+}
+func (m *model) fileCommand(files *transfer.Hub, line string) (tea.Cmd, bool) {
+	cmd, arg, _ := strings.Cut(line, " ")
+	if files == nil {
+		return nil, false
+	}
+	switch cmd {
+	case "/send":
+		if strings.TrimSpace(arg) == "" {
+			m.pathMode = true
+			m.fileNote = ""
+		} else {
+			return m.prepare(files, arg), true
+		}
+	case "/confirm":
+		if arg == "" {
+			files.Confirm()
+		}
+		m.fileNote = ""
+	case "/cancel":
+		files.Cancel()
+		m.fileNote = ""
+	case "/accept", "/decline":
+		n, err := strconv.Atoi(strings.TrimSpace(arg))
+		if err != nil || n < 1 {
+			m.fileNote = "Include the number shown in the file invitation."
+		} else {
+			files.Answer(n, cmd == "/accept")
+			m.fileNote = ""
+		}
+	case "/view":
+		m.fileNote = files.View()
+	default:
+		return nil, false
+	}
+	return nil, true
+}
+func (m *model) fileRows(rows []string, files *transfer.Hub) []string {
+	if files == nil {
+		return rows
+	}
+	for _, s := range []string{m.fileNote, files.Status()} {
+		if s != "" {
+			rows = append(rows, strings.Split(ansi.Hardwrap(s, max(1, m.width-1), true), "\n")...)
+		}
+	}
+	return rows
+}

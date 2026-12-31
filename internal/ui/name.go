@@ -12,30 +12,38 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// This display preference belongs to the launcher, never to a peer profile.
+// The name is applied to outgoing chat text only, never to discovery.
 const nameFile = "companion.name"
 
 func validName(s string) bool {
 	return textsafe.Printable(s, 96) && utf8.RuneCountInString(s) <= 24 && ansi.StringWidth(s) > 0
 }
 func loadName(dir string) string {
-	path := filepath.Join(dir, nameFile)
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 96 {
-		return ""
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 97))
-	if err != nil || !validName(string(b)) {
+	b := readLocal(dir, nameFile, 96)
+	if !validName(string(b)) {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
 }
-func storeName(dir, name string) error {
+func readLocal(dir, file string, limit int64) []byte {
+	path := filepath.Join(dir, file)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(b)) > limit {
+		return nil
+	}
+	return b
+}
+func storeName(dir, name string) error { return storeLocal(dir, nameFile, name) }
+func storeLocal(dir, file, name string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
@@ -54,7 +62,7 @@ func storeName(dir, name string) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, nameFile))
+	return os.Rename(f.Name(), filepath.Join(dir, file))
 }
 func (l *launch) rename(name string) {
 	name = strings.TrimSpace(name)
@@ -68,7 +76,7 @@ func (l *launch) rename(name string) {
 	}
 	l.companion = name
 	l.renaming = false
-	l.notice = "Name saved on this device."
+	l.notice = "Name saved. Visible in messages you send."
 }
 func (l *launch) nameKey(k tea.KeyPressMsg) {
 	m := &l.editor
@@ -87,4 +95,13 @@ func (l *launch) nameKey(k tea.KeyPressMsg) {
 		return
 	}
 	m.clearDraft()
+}
+
+// A label is signed with the message as printable text, never parsed as identity.
+// This also lets unmodified peers verify and display labeled posts.
+func named(name, text string) string {
+	if validName(name) {
+		return name + ": " + text
+	}
+	return text
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
+	"github.com/9theresa9/ChatCli/internal/transfer"
 	"net"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func testNode(t *testing.T) *Client {
 	if e != nil {
 		t.Fatal(e)
 	}
-	n := &Client{devices: b, guided: true, ln: ln, secure: transport, events: make(chan Event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
+	n := &Client{Files: transfer.New(t.TempDir()), devices: b, guided: true, ln: ln, secure: transport, events: make(chan Event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
 	go n.accept(ln, false)
 	t.Cleanup(n.Close)
 	return n

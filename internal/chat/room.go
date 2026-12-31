@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/9theresa9/ChatCli/internal/transfer"
 	"maps"
 	"net"
 	"os"
@@ -51,6 +52,7 @@ type postID struct {
 } // scoped to one group
 
 type Room struct {
+	Files     *transfer.Hub
 	mu        sync.Mutex
 	store     *history.Store
 	meta      roomMeta
@@ -134,7 +136,7 @@ func HasRoom(dir string) bool {
 // An encrypted group identity never imports or replaces the legacy device.key.
 func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 	path := filepath.Join(dir, "room.db")
-	r := &Room{seen: make(map[postID]int), peers: make(map[string]net.Conn), colors: make(map[string]int), dialing: make(map[string]bool), slots: make(chan struct{}, 16), done: make(chan struct{})}
+	r := &Room{Files: transfer.New(dir), seen: make(map[postID]int), peers: make(map[string]net.Conn), colors: make(map[string]int), dialing: make(map[string]bool), slots: make(chan struct{}, 16), done: make(chan struct{})}
 	var e error
 	if create {
 		if e = os.MkdirAll(dir, 0700); e != nil {

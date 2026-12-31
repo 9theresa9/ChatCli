@@ -2,7 +2,9 @@ package network
 
 import (
 	"bytes"
+	"context"
 	"github.com/9theresa9/ChatCli/internal/identity"
+	"github.com/libp2p/go-libp2p/p2p/security/noise"
 	"net"
 	"strings"
 	"testing"
@@ -70,5 +72,57 @@ func TestPrivateChoices(t *testing.T) {
 		if Private4(net.ParseIP(s)) {
 			t.Fatalf("unexpected %s", s)
 		}
+	}
+}
+
+func TestLegacyNegotiation(t *testing.T) {
+	_, a, e := identity.Simulation()
+	if e != nil {
+		t.Fatal(e)
+	}
+	old, b, e := identity.Simulation()
+	if e != nil {
+		t.Fatal(e)
+	}
+	legacy, e := noise.New(noise.ID, b, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	current, e := New(a)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ln, e := Listen("127.0.0.1", 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer ln.Close()
+	result := make(chan error, 1)
+	go func() {
+		raw, e := ln.Accept()
+		if e != nil {
+			result <- e
+			return
+		}
+		defer raw.Close()
+		c, e := legacy.SecureInbound(context.Background(), raw, "")
+		if e == nil {
+			_, e = Exchange(c, 1)
+		}
+		result <- e
+	}()
+	c, _, e := current.Authenticate(nil, ln.Addr().String(), old.Self, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	if SupportsFiles(c) {
+		t.Fatal("legacy file support")
+	}
+	if _, e = Exchange(c, 2); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-result; e != nil {
+		t.Fatal(e)
 	}
 }

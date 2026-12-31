@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"github.com/9theresa9/ChatCli/internal/transfer"
 	"maps"
 	"net"
 	"slices"
@@ -329,6 +330,11 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 		cursor = 0
 	}
 	r.mu.Unlock()
+	var files *transfer.Link
+	if network.SupportsFiles(c) {
+		files = r.Files.Attach(id)
+		defer files.Close()
+	}
 	ack := me.Resume
 	// The initial ACK reports what was requested, even if our log rolled back.
 	expected := g.Resume
@@ -337,9 +343,17 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 		if !ok {
 			return
 		}
+		if files != nil {
+			page.File = files.Next()
+		}
 		var incoming roomPage
 		if network.Round(c, first, page, &incoming) != nil || incoming.Ack != expected || !r.ingest(c, id, list.Version, incoming) {
 			return
+		}
+		// ingest validated this page under the room lock. The file belongs
+		// to that authenticated link only. Do not hold the lock across disk I/O.
+		if files != nil && incoming.File != nil {
+			files.Receive(incoming.File)
 		}
 		cursor = page.Next
 		expected = cursor
@@ -347,6 +361,11 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 		delay := 400 * time.Millisecond
 		if len(page.Posts) > 0 || len(incoming.Posts) > 0 {
 			delay = 80 * time.Millisecond
+		}
+		// Each data round already waits for the remote response. Keep
+		// heartbeat pacing for idle links, including unsolicited packets.
+		if page.File != nil || (incoming.File != nil && files != nil && files.Receiving()) {
+			delay = 2 * time.Millisecond
 		}
 		select {
 		case <-r.done:
@@ -357,6 +376,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 }
 
 type roomPage struct {
+	File      *transfer.Packet `json:",omitempty"`
 	Version   uint64
 	Next, Ack int
 	Posts     []Post
@@ -370,10 +390,23 @@ func (r *Room) page(c net.Conn, id string, v uint64, cursor, ack int) (roomPage,
 		return roomPage{}, false
 	}
 	p := roomPage{Version: v, Ack: ack, Next: cursor}
+	budget := 42000
 	for p.Next < len(r.posts) && len(p.Posts) < 4 && p.Next-cursor < 256 {
 		m := r.posts[p.Next]
 		p.Next++
 		if m.Author != id && l.allows(id, m.Version) && l.allows(m.Author, m.Version) {
+			// Leave space for a file chunk even when JSON expands HTML characters.
+			// Printable UTF-8 expands by at most 6x. Skip serialization when
+			// even the worst case fits. Reserve space for the signed envelope.
+			cost := 512 + 6*len(m.Text)
+			if cost > budget {
+				cost = len(encoded(m)) + 1
+			}
+			if cost > budget {
+				p.Next--
+				break
+			}
+			budget -= cost
 			p.Posts = append(p.Posts, m)
 		}
 	}

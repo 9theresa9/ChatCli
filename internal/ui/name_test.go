@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"bytes"
+	"github.com/9theresa9/ChatCli/internal/chat"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode"
@@ -20,7 +23,7 @@ func TestLocalName(t *testing.T) {
 	send("/avatar")
 	l.Update(tea.KeyPressMsg{Text: "8"})
 	l.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if !strings.Contains(l.View().Content, "Luna") || l.avatar != 8 {
+	if !strings.Contains(l.View().Content, "Luna") || l.look.Color != 8 {
 		t.Fatal("color changed name")
 	}
 	send("/name")
@@ -38,7 +41,7 @@ func TestLocalName(t *testing.T) {
 		}
 	}
 	entries, e := os.ReadDir(dir)
-	if e != nil || len(entries) != 1 || entries[0].Name() != "companion.name" {
+	if e != nil || len(entries) != 2 || entries[0].Name() != "companion.avatar" || entries[1].Name() != "companion.name" {
 		t.Fatal("unexpected files")
 	}
 }
@@ -50,5 +53,45 @@ func TestEnglishHome(t *testing.T) {
 			t.Fatal(line)
 		}
 		l.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	}
+}
+func TestMessageName(t *testing.T) {
+	if named("seele", "你好") != "seele: 你好" || named("", "old") != "old" || named("bad\x1b", "old") != "old" {
+		t.Fatal("unsafe label")
+	}
+}
+
+func TestSignedMessageName(t *testing.T) {
+	d := t.TempDir()
+	pass := []byte("unlock this test")
+	r, e := chat.OpenRoom(d, pass, true, 1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = r.Create("Room"); e != nil {
+		t.Fatal(e)
+	}
+	if e = r.Send("legacy"); e != nil {
+		t.Fatal(e)
+	}
+	u := roomUI{room: r, page: talking, editor: model{console: &console{name: "seele", plain: true}}}
+	u.enter("你好")
+	u.editor.name = "月亮"
+	u.enter("again")
+	if e = r.Close(); e != nil {
+		t.Fatal(e)
+	}
+	raw, e := os.ReadFile(filepath.Join(d, "room.db"))
+	if e != nil || bytes.Contains(raw, []byte("seele")) || bytes.Contains(raw, []byte("月亮")) {
+		t.Fatal("plaintext")
+	}
+	r, e = chat.OpenRoom(d, pass, false, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	p := r.View(0).Posts
+	if len(p) != 3 || p[0].Text != "legacy" || p[1].Text != "seele: 你好" || p[2].Text != "月亮: again" {
+		t.Fatal("labeled history")
 	}
 }
