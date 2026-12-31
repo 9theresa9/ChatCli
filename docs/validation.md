@@ -46,3 +46,7 @@
 `go test -run TestDetailedPortraitOnHome ./internal/ui` 比较 80×24 和 122×30 预览、保存、展开三种状态的完整像素行。精细图占 30 列、16 行，选择器在高度不足时先收紧间隔，无法容纳才回退小图。
 
 在 Linux 安装 Python pexpect、Node 和可通过 NODE_PATH 加载的 @xterm/xterm 6.0.0 后，执行 `python3 docs/avatar_smoke.py ../chatcli`。可附加一个输出目录记录合成测试会话的终端单元格。脚本运行真实程序，依次检查十种造型的原色、换色、保存、重启、菜单、缩放和 32×10 纯文本。用 xterm.js 解释增量输出，比较头像块位置、字符及前景背景色，按黑底将默认背景与调色板黑色视为相同。字体与真实 Windows Terminal 仍需实机核对。
+
+### Esc 和消息颜色
+
+Linux 使用独立测试目录运行 `python3 docs/escape_smoke.py ../chatcli`，依赖 pexpect 和 pyte。检查连续返回、口令遮挡与取消、空草稿、私聊和群聊双端颜色、成员移除取消、换色和重启。与其它本机发现测试串行执行。`docs/menu_smoke.py` 另测核验、等待和文件预览的 Esc。`go test ./internal/chat -run 'TestMail|TestMessageColors'` 检查旧消息、离线队列和非法颜色。Windows Terminal、Console Host 键盘事件需用原生窗口复核。

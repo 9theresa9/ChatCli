@@ -55,7 +55,12 @@ func (n *Client) SetColor(i int) bool {
 	if i < 1 || i > 10 {
 		return false
 	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	p := n.Snapshot()
+	if p.Color == i {
+		return true
+	}
 	p.Color = i
 	return n.devices.Save(p)
 }

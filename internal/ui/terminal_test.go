@@ -128,3 +128,22 @@ func TestAdapterSelection(t *testing.T) {
 		t.Fatal("wrong interface")
 	}
 }
+
+func TestAdapterPasswordEscape(t *testing.T) {
+	a := &launcher{launch: &launch{dir: t.TempDir(), width: 80, height: 24, plain: true, prompt: true, options: []network.Adapter{{IP: net.ParseIP("192.168.1.2")}}}}
+	a.Update(tea.KeyPressMsg{Text: "1"})
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if a.password == nil || a.choice != 0 {
+		t.Fatal("premature network launch")
+	}
+	a.Update(tea.PasteMsg{Content: "discard me"})
+	secret := a.password.input
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if a.password != nil || a.choice != 0 || strings.Trim(string(secret), "\x00") != "" || !strings.Contains(a.View().Content, "Choose Wi-Fi adapter") {
+		t.Fatal("password not discarded")
+	}
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if a.options != nil || !strings.Contains(a.View().Content, "Type / for commands") {
+		t.Fatal("not back at home")
+	}
+}

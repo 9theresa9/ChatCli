@@ -287,7 +287,7 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 		return
 	}
 	network.Pump(c, s.out, func(body string) {
-		if n.saveDirect(id, directMessage{ID: randomID(), Text: body}, false) != nil {
+		if n.saveDirect(id, directMessage{ID: randomID(), Text: body, Color: mailColor(color)}, false) != nil {
 			c.Close()
 			n.emit(Event{Text: "History write failed. Check disk space."})
 			return
@@ -364,7 +364,7 @@ func (n *Client) Send(line string) string {
 	eligible := n.known[id]
 	n.mu.Unlock()
 	if eligible && (s == nil || s.mail) {
-		_, e := n.persist(id, directMessage{ID: randomID(), Text: line, Name: name, At: time.Now().UnixMilli()}, true, true)
+		_, e := n.persist(id, directMessage{ID: randomID(), Text: line, Name: name, Color: mailColor(n.Snapshot().Color), At: time.Now().UnixMilli()}, true, true)
 		if e != nil {
 			return "Not saved. Check private history and disk space."
 		}
@@ -382,7 +382,7 @@ func (n *Client) Send(line string) string {
 	if len(s.out) == cap(s.out) {
 		return "Queue full"
 	}
-	if n.saveDirect(s.id, directMessage{ID: randomID(), Text: line, At: time.Now().UnixMilli()}, true) != nil {
+	if n.saveDirect(s.id, directMessage{ID: randomID(), Text: line, Color: mailColor(n.Snapshot().Color), At: time.Now().UnixMilli()}, true) != nil {
 		return "History write failed. Check disk space."
 	}
 	select {

@@ -106,7 +106,7 @@ func (m *model) slash(k tea.KeyPressMsg, items []actionItem) (string, bool) {
 
 func (m *model) commandView(title string, rows []string, items []actionItem, status string) tea.View {
 	if m.pathMode {
-		return compose(m, title, append(rows, "Paste or drop a path. Enter preview   Esc cancel"), "Path > ")
+		return compose(m, title, append(rows, "Esc Cancel   Enter preview"), "Path > ")
 	}
 	edit := *m
 	w, h := max(1, m.width), max(1, m.height)
@@ -127,12 +127,12 @@ func (m *model) commandView(title string, rows []string, items []actionItem, sta
 		lines[y] += paint(m.plain, muted, "Type / for commands")
 	}
 	if matches, open := m.matches(items); open {
-		status = "↑↓ Select   Tab Complete   Enter Run   Esc Close"
-		if w < 48 {
-			status = "↑↓  Tab  Enter  Esc"
+		status = "↑↓ Select   Tab Complete   Enter Run   Esc Cancel"
+		if w < 53 {
+			status = "↑↓  Tab  Enter  Esc Cancel"
 		}
 		if m.plain {
-			status = "Up/Dn Tab Enter Esc"
+			status = "Up/Dn Tab Enter Esc Cancel"
 		}
 		limit := max(0, min(len(matches), y-2))
 		hi := min(m.highlight, len(matches)-1)

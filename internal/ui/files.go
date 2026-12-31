@@ -16,7 +16,7 @@ func (m *model) pathKey(k tea.KeyPressMsg, files *transfer.Hub) tea.Cmd {
 	case tea.KeyEsc:
 	case tea.KeyEnter:
 		if m.overflow {
-			m.fileNote = "Invalid path"
+			m.overlay = "Invalid path"
 		} else {
 			cmd = m.prepare(files, string(m.input))
 		}
@@ -32,10 +32,10 @@ func (m *model) pathKey(k tea.KeyPressMsg, files *transfer.Hub) tea.Cmd {
 type fileRead struct{}
 
 func (m *model) prepare(files *transfer.Hub, path string) tea.Cmd {
-	m.fileNote = ""
+	m.overlay = ""
 	work, err := files.Prepare(path)
 	if err != nil {
-		m.fileNote = err.Error()
+		m.overlay = err.Error()
 		return nil
 	}
 	return func() tea.Msg { work(); return fileRead{} }
@@ -48,12 +48,12 @@ func (m *model) fileCommand(files *transfer.Hub, line string) (tea.Cmd, bool) {
 	switch cmd {
 	case "/send":
 		if strings.HasPrefix(strings.TrimSpace(arg), "--") {
-			m.fileNote = commandHelp[cmd]
+			m.overlay = commandHelp[cmd]
 			return nil, true
 		}
 		if strings.TrimSpace(arg) == "" {
 			m.pathMode = true
-			m.fileNote = ""
+			m.overlay = ""
 		} else {
 			return m.prepare(files, arg), true
 		}
@@ -61,20 +61,20 @@ func (m *model) fileCommand(files *transfer.Hub, line string) (tea.Cmd, bool) {
 		if arg == "" {
 			files.Confirm()
 		}
-		m.fileNote = ""
+		m.overlay = ""
 	case "/cancel":
 		files.Cancel()
-		m.fileNote = ""
+		m.overlay = ""
 	case "/accept", "/decline":
 		n, err := strconv.Atoi(strings.TrimSpace(arg))
 		if err != nil || n < 1 {
-			m.fileNote = "Include the number shown in the file invitation."
+			m.overlay = "Include the number shown in the file invitation."
 		} else {
 			files.Answer(n, cmd == "/accept")
-			m.fileNote = ""
+			m.overlay = ""
 		}
 	case "/view", "/files", "/export":
-		m.fileNote = files.Catalog(cmd, arg, m.plain)
+		m.overlay = files.Catalog(cmd, arg, m.plain)
 	default:
 		return nil, false
 	}
@@ -84,10 +84,24 @@ func (m *model) fileRows(rows []string, files *transfer.Hub) []string {
 	if files == nil {
 		return rows
 	}
-	for _, s := range []string{m.fileNote, files.Status()} {
+	for _, s := range []string{m.overlay, files.Status()} {
 		if s != "" {
 			rows = append(rows, strings.Split(ansi.Hardwrap(s, max(1, m.width-1), true), "\n")...)
 		}
 	}
 	return rows
+}
+
+// Dismiss only the top local layer. Never reject a peer's offer or cancel
+// an already confirmed transfer as a side effect of navigating back.
+func (m *model) dismiss(files *transfer.Hub) bool {
+	switch {
+	case len(m.input) > 0 || m.overflow:
+		m.clearDraft()
+	case m.overlay != "":
+		m.overlay = ""
+	default:
+		return files != nil && files.CancelPreview()
+	}
+	return true
 }

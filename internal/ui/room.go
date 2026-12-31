@@ -146,7 +146,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "/quit", "/exit":
 					return u, tea.Quit
 				case "/help":
-					u.note = "/ Commands   // Send a slash   Esc Lock"
+					m.overlay = "/ Commands   // Send a slash   Esc Back"
 				case "/members":
 					u.page = members
 				case "/invite":
@@ -166,9 +166,28 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if v.Code == tea.KeyEsc {
+			if u.page == talking {
+				if u.room != nil && m.dismiss(u.room.Files) {
+					return u, nil
+				}
+				if u.note != "" {
+					u.note = ""
+					return u, nil
+				}
+			}
 			u.reset()
 			u.note = ""
 			switch u.page {
+			case repeatPass:
+				clear(u.confirmation)
+				u.confirmation = nil
+				u.page = unlock
+			case connection:
+				if u.snapshot.Owner == "" {
+					u.page = action
+				} else {
+					return u.exit()
+				}
 			case compare, waitingRoom:
 				u.room.Confirm("")
 				u.page = pick
@@ -288,7 +307,7 @@ func (u *roomUI) unlock() {
 			return
 		}
 	}
-	r, e := chat.OpenRoom(u.dir, pass, u.fresh, 0)
+	r, e := chat.OpenRoom(u.dir, pass, u.fresh, loadLook(u.dir).tint())
 	if e != nil {
 		u.note = "Cannot unlock. Check your passphrase, files and other sessions."
 		return
@@ -404,15 +423,17 @@ func (u *roomUI) View() tea.View {
 		if u.page == repeatPass {
 			add("Repeat to confirm")
 		}
-		add("Esc Home")
+		add("Esc Back")
 		m.input = []rune(strings.Repeat("*", len(m.input)))
 	case action:
 		add("1   Create a room")
 		add("2   Join a room")
 		add("One room per data folder.")
+		add("Esc Back")
 	case naming:
 		prompt = "  Room name > "
 		add("Name your room and press Enter.")
+		add("Esc Cancel")
 	case connection:
 		add("1   Same Wi-Fi    Choose an adapter")
 		add("2   Local room    Use a separate -dir per window")
@@ -420,7 +441,11 @@ func (u *roomUI) View() tea.View {
 			add("3   Open offline  Read history or write messages")
 		}
 		add("")
-		add("Esc Lock and return home")
+		if s.Owner == "" {
+			add("Esc Back")
+		} else {
+			add("Esc Lock and return home")
+		}
 	case adapter:
 		add("Use trusted Wi-Fi. Your device ID, color and port will be visible.")
 		for i, a := range u.adapters {
@@ -431,8 +456,9 @@ func (u *roomUI) View() tea.View {
 			add(fmt.Sprintf("%d   %s  %s", i+1, a.IP, name))
 		}
 		if len(u.adapters) == 0 {
-			add("No adapters found. Esc Back")
+			add("No adapters found.")
 		}
+		add("Esc Back")
 	case pick:
 		add("You are " + chat.Nickname(s.Self))
 		if s.Owner == "" {
@@ -449,7 +475,7 @@ func (u *roomUI) View() tea.View {
 		add("Esc Back")
 	case compare, removing:
 		if m.width < 42 || m.height < 16 {
-			return screen("Resize to at least 42 x 16 to verify. Esc Back", false)
+			return screen("Esc Back   Resize to 42 x 16 to verify.", false)
 		}
 		add("Your fingerprint    " + chat.Nickname(s.Self))
 		add(chat.Fingerprint(s.Self))
@@ -458,17 +484,18 @@ func (u *roomUI) View() tea.View {
 		add(chat.Fingerprint(u.target))
 		add("")
 		add("Check both fingerprints before Y.")
-		prompt = "  Y Confirm   N Cancel"
+		prompt = "  Y Confirm   N Cancel   Esc Back"
 		if s.Owner == "" {
 			add("This owner will manage membership.")
 		}
 		if u.page == removing {
 			lines = lines[:len(lines)-1]
 			add("Remove device? They keep past messages.")
-			prompt = "  Y Remove   N Cancel"
+			prompt = "  Y Remove   N Cancel   Esc Back"
 		}
 	case waitingRoom:
-		add("Waiting for confirmation (60s). Esc Cancel")
+		add("Waiting for confirmation (60s).")
+		add("Esc Cancel")
 		prompt = "  Waiting"
 	case members:
 		for i, p := range s.Members {
@@ -500,16 +527,22 @@ func (u *roomUI) View() tea.View {
 		} else {
 			title += "    offline"
 		}
-		hints := "F3 Members   PgUp History   Esc Lock"
+		escape, hints := "Esc Lock", "F3 Members   PgUp History"
 		if u.started && s.Owner == s.Self {
-			hints = "F2 Invite   " + hints
+			hints += "   F2 Invite"
 		}
 		if u.end > 0 {
-			hints = "History   PgUp / PgDn Scroll   Esc Latest"
+			escape, hints = "Esc Latest", "History   PgUp / PgDn Scroll"
 		}
-		status = hints
+		if u.note != "" || m.overlay != "" || len(m.input) > 0 || m.overflow {
+			escape = "Esc Back"
+		}
+		if u.room != nil && u.room.Files.Previewing() {
+			escape = "Esc Cancel"
+		}
+		status = escape + "   " + hints
 		if u.inbox != "" {
-			status = u.inbox + "  " + status
+			status += "  " + u.inbox
 		}
 		lines = u.logLines()
 		if u.end != 0 {
@@ -543,7 +576,11 @@ func (u *roomUI) logLines() []string {
 		if s.Self == p.Author {
 			name = "Me"
 		}
-		lines = append(lines, "  "+mini(plain, p.Color)+" "+name+" > "+p.Display())
+		receipt := ""
+		if p.Recipients > 0 {
+			receipt = fmt.Sprintf("Delivered %d/%d  Read %d/%d", p.Delivered, p.Recipients, p.Read, p.Recipients)
+		}
+		lines = append(lines, "  "+messageLine(plain, p.Color, p.Number, p.At, name+" > "+p.Text, receipt))
 	}
 	return strings.Split(ansi.Hardwrap(strings.Join(lines, "\n"), max(1, u.editor.width-1), true), "\n")
 }

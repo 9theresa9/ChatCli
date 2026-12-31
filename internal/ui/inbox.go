@@ -89,14 +89,18 @@ func (u *console) privateCommand(line string) (string, bool) {
 		if e != nil {
 			return "History unavailable. Check your backup.", true
 		}
-		return directLines(rows), true
+		return directLines(rows, u.plain), true
 	}
 	return "", false
 }
-func directLines(rows []chat.DirectRow) string {
+func directLines(rows []chat.DirectRow, plain bool) string {
 	var lines []string
 	for _, r := range rows {
-		lines = append(lines, r.Display())
+		side := "Peer"
+		if r.Sent {
+			side = "Me"
+		}
+		lines = append(lines, messageLine(plain, int(r.Color), r.Number, r.At, side+" "+named(r.Name, r.Text), r.State))
 	}
 	if len(rows) > 0 && rows[0].Number > 1 {
 		lines = append(lines, fmt.Sprintf("Earlier: /earlier %d", rows[0].Number-1))
@@ -113,8 +117,69 @@ func (m *model) refreshInbox() {
 	}
 	m.revision = rev
 	rows, e := m.History(0, 50)
-	m.transcript = directLines(rows)
+	m.transcript = directLines(rows, m.plain)
 	if e != nil {
 		m.transcript = "Cannot read history. Check your backup."
 	}
+}
+
+func (m *model) showContacts() {
+	m.SelectPeer("")
+	m.contactPage = contactList
+	m.history = nil
+	m.overlay = ""
+	m.refreshInbox()
+	m.add(m.command("/chats"))
+}
+
+type contactPage uint8
+
+const (
+	noContacts contactPage = iota
+	contactList
+	contactThread
+)
+
+func (m *model) inboxCommand(line string) bool {
+	fields := strings.Fields(line)
+	if len(fields) == 0 || !m.Persistent() {
+		return false
+	}
+	cmd := fields[0]
+	contact := cmd == "/chats" || cmd == "/contacts" || cmd == "/chat"
+	if contact && len(fields) == 1 {
+		m.showContacts()
+		return true
+	}
+	result, handled := m.privateCommand(line)
+	if !handled {
+		return false
+	}
+	if contact && m.Focus() != "" {
+		m.contactPage = contactThread
+	}
+	if cmd == "/history" || cmd == "/earlier" || cmd == "/tail" {
+		m.overlay = result
+		return true
+	}
+	m.history = nil
+	m.overlay = ""
+	m.refreshInbox()
+	m.add(result)
+	return true
+}
+
+func (m *model) backFromContact() bool {
+	if m.contactPage == contactThread {
+		m.showContacts()
+		return true
+	}
+	if m.contactPage == contactList && m.fromBrowse {
+		m.contactPage = noContacts
+		m.fromBrowse = false
+		m.history = nil
+		m.easy.stage = browse
+		return true
+	}
+	return false
 }

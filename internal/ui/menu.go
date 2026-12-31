@@ -11,6 +11,7 @@ import (
 )
 
 type launch struct {
+	pass                 []byte
 	background           *chat.Client
 	editor               model
 	prompt               bool
@@ -95,13 +96,18 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch k.Code {
 		case tea.KeyEsc:
-			if len(m.input) > 0 || l.help || l.notice != "" {
+			if len(m.input) > 0 || m.overflow {
+				m.clearDraft()
+				return l, nil
+			}
+			if l.help || l.notice != "" {
 				m.clearDraft()
 				l.help = false
 				l.notice = ""
 				return l, nil
 			}
-			return l, tea.Quit
+			l.prompt = false
+			return l, nil
 		case tea.KeyEnter:
 			if len(m.input) == 0 && !m.overflow {
 				l.help = false
@@ -206,7 +212,8 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 // owns the child lifetime, including exits triggered by the terminal.
 type launcher struct {
 	*launch
-	child *roomUI
+	child    *roomUI
+	password *privatePrompt
 }
 
 func (a *launcher) closeRoom() error {
@@ -218,6 +225,9 @@ func (a *launcher) closeRoom() error {
 	return u.close()
 }
 func (a *launcher) View() tea.View {
+	if a.password != nil {
+		return a.password.view(a.launch)
+	}
 	if a.child != nil {
 		if a.background != nil && a.child.page == talking {
 			a.child.inbox = inboxStatus(a.background)
@@ -227,6 +237,9 @@ func (a *launcher) View() tea.View {
 	return a.launch.View()
 }
 func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if a.password != nil {
+		return a, a.passwordKey(msg)
+	}
 	if a.child != nil {
 		if sz, ok := msg.(tea.WindowSizeMsg); ok {
 			a.width = sz.Width
@@ -243,6 +256,10 @@ func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	}
 	_, cmd := a.launch.Update(msg)
+	if a.choice == 1 || a.choice == 3 || a.choice == 5 && a.background == nil {
+		a.askPass(a.choice)
+		return a, nil
+	}
 	if a.choice != 4 {
 		return a, cmd
 	}

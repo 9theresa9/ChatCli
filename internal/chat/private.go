@@ -12,7 +12,21 @@ import (
 	"time"
 )
 
+// Zero means a legacy record with no color. An explicit wire value must
+// name a palette entry, never a terminal escape or a raw ANSI color.
+type mailColor int
+
+func (c *mailColor) UnmarshalJSON(raw []byte) error {
+	var i int
+	if json.Unmarshal(raw, &i) != nil || i < 1 || i > 10 {
+		return errors.New("invalid message color")
+	}
+	*c = mailColor(i)
+	return nil
+}
+
 type directMessage struct {
+	Color          mailColor `json:"Color,omitempty"`
 	ID, Text, Name string
 	At             int64
 }

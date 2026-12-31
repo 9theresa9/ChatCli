@@ -18,7 +18,7 @@ const (
 
 // Each miniature has a different face and a matching antenna silhouette.
 var faces = []string{"[o^o]", "{v.v}", "<u_u>", "(=w=)", "[+.+]", "{*o*}", "<^v^>", "(o_O)", "[x-x]", "{~w~}"}
-var inks = []int{81, 203, 84, 221, 141, 215, 39, 213, 154, 111}
+var inks = []int{81, 203, 122, 221, 141, 215, 39, 213, 154, 111}
 var antenna = []string{
 	"     ▄▀▀▄   ", "  ▀▄    ▄▀  ", "   ▄▀  ▀▄   ", "  ▄▄    ▄▄  ", "    ▄█▄     ",
 	"  ▀▀▄  ▄▀▀  ", "    ▄▀▄▀    ", "  ▄▀    ▀▄  ", "   ▀█  █▀   ", "     ▄▄▀▀   ",
@@ -74,7 +74,7 @@ func (l *launch) View() tea.View {
 	prompt := "Choose > "
 	switch {
 	case l.options != nil:
-		put(0, "  "+tint(sky, "Choose Wi-Fi adapter")+"    Esc Back")
+		put(0, "  "+tint(sky, "Choose Wi-Fi adapter")+" Esc Back")
 		put(1, "  Your device ID, color and port will be visible on the LAN.")
 		put(2, "  Check the adapter name to avoid selecting a VPN.")
 		for i, a := range l.options {
@@ -170,13 +170,13 @@ func (l *launch) welcome(w, h, i int) tea.View {
 	if l.notice != "" {
 		rows = append(rows, "", "  "+l.notice)
 	}
-	footer := "Enter  Chat options"
+	footer := "Esc Back   Enter  Chat options"
 	if l.background != nil {
-		footer = inboxStatus(l.background) + "   /lock"
+		footer = "Esc Back   " + inboxStatus(l.background) + "   /lock"
 	}
 	if l.plain {
 		if w < 35 && l.background == nil {
-			footer = "Enter  Options   Plain"
+			footer = "Esc Back   Enter Options"
 		} else {
 			footer += "   Plain mode"
 		}

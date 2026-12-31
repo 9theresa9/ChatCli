@@ -179,9 +179,6 @@ func (a appearance) ink() int {
 			return 135
 		}
 	}
-	if a.tint() == 3 {
-		return 122
-	}
 	return inks[a.tint()-1]
 }
 func (a appearance) face(plain bool) string {

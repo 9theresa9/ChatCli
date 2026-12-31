@@ -12,6 +12,7 @@ import (
 )
 
 type console struct {
+	dir  string
 	list []chat.Conversation
 	*chat.Client
 	plain, blink bool
@@ -64,7 +65,7 @@ func (u *console) command(line string) string {
 			if m.pathMode {
 				return commandHelp["/send"]
 			}
-			return m.fileNote + " " + u.Transfers().Status()
+			return m.overlay + " " + u.Transfers().Status()
 		}
 	}
 	p := u.Snapshot()
@@ -105,10 +106,17 @@ func (u *console) command(line string) string {
 		if err != nil || i < 1 || i > 10 {
 			return "Choose 1..10"
 		}
+		if u.dir != "" {
+			a := loadLook(u.dir)
+			a.Color = i
+			if storeLook(u.dir, a) != nil {
+				return "Save failed"
+			}
+		}
 		if !u.SetColor(i) {
 			return "Save failed"
 		}
-		return u.doll(i) + " Saved. Reconnect to share new color"
+		return u.doll(i) + " Saved. New messages use this color."
 	case "/friends":
 		var rows []string
 		for k, f := range p.Friends {

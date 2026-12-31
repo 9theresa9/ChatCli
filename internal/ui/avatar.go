@@ -24,6 +24,10 @@ func loadLook(dir string) appearance {
 	return appearance{}
 }
 
+func storeLook(dir string, a appearance) error {
+	data, _ := json.Marshal(a)
+	return storeLocal(dir, avatarFile, string(data))
+}
 func (l *launch) avatarKey(k tea.KeyPressMsg) {
 	a := &l.preview
 	l.notice = ""
@@ -48,15 +52,16 @@ func (l *launch) avatarKey(k tea.KeyPressMsg) {
 			}
 			a.Color = i
 		}
-		data, _ := json.Marshal(a)
-		if storeLocal(l.dir, avatarFile, string(data)) != nil {
+		if storeLook(l.dir, *a) != nil {
 			l.notice = "Could not save avatar"
 			return
 		}
 		l.look = *a
 		l.picking = false
 		l.notice = "Avatar selected. Saved locally."
-		if l.width < 34 {
+		if l.background != nil && !l.background.SetColor(a.tint()) {
+			l.notice = "Avatar saved. Lock and reopen to refresh chat color."
+		} else if l.width < 34 {
 			l.notice = "Avatar saved."
 		}
 	case tea.KeyBackspace:
@@ -124,7 +129,7 @@ func (l *launch) avatarView(w, h int) tea.View {
 		put(h-6, palette.String())
 	}
 	put(h-4, keys)
-	put(h-3, "Enter save   Esc cancel")
+	put(h-3, "Enter save   Esc Cancel")
 	if l.notice != "" {
 		put(h-2, l.notice)
 	} else if l.digits != "" {

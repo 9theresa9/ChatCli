@@ -3,7 +3,7 @@ package chat
 import (
 	"crypto/sha256"
 	"fmt"
-	"strings"
+
 	"time"
 
 	"github.com/9theresa9/ChatCli/internal/history"
@@ -193,12 +193,4 @@ func (r *Room) counters(p *Post) error {
 		}
 		return nil
 	})
-}
-func (p Post) Display() string {
-	var s strings.Builder
-	fmt.Fprintf(&s, "#%d %s", p.Number, labelText(directMessage{Text: p.Text, At: p.At}))
-	if p.Recipients > 0 {
-		fmt.Fprintf(&s, "  Delivered %d/%d  Read %d/%d", p.Delivered, p.Recipients, p.Read, p.Recipients)
-	}
-	return s.String()
 }

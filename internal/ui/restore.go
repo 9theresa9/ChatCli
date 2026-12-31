@@ -18,7 +18,7 @@ var restoreOptions = []struct{ label, detail string }{
 func (u *roomUI) restoreView() tea.View {
 	m := u.editor
 	if u.page == customCount {
-		rows := []string{"  Number of messages (0 or more)", "  Enter apply   Esc back"}
+		rows := []string{"  Number of messages (0 or more)", "  Enter apply   Esc Back"}
 		if u.note != "" {
 			rows = append(rows, "  "+u.note)
 		}
@@ -41,7 +41,7 @@ func (u *roomUI) restoreView() tea.View {
 		put(top+3+i, text)
 	}
 	put(top+7, restoreOptions[u.selection].detail)
-	put(top+8, "Up/Dn  Enter open  Esc lock")
+	put(top+8, "Up/Dn  Enter open  Esc Lock")
 	return canvas(lines, max(1, m.width), m.plain)
 }
 func (u *roomUI) restoreKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {

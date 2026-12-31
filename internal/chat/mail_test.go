@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -31,22 +32,28 @@ func TestMail(t *testing.T) {
 	linkMail(t, a, b)
 	b.Close()
 	waitIdle(t, a)
+	if !a.SetColor(7) {
+		t.Fatal("color")
+	}
 	if v := a.Send("offline"); v != "" {
 		t.Fatal(v)
 	}
 	first := a.Recent(10)
-	if len(first) != 1 || first[0].State != "Pending" || first[0].At == 0 {
+	if len(first) != 1 || first[0].State != "Pending" || first[0].At == 0 || first[0].Color != 7 {
 		t.Fatal(first)
 	}
 	a.Close()
 	a = mailNode(t, da, "new-name")
 	b = mailNode(t, db, "Luna")
+	if !a.SetColor(4) {
+		t.Fatal("color")
+	}
 	if !a.SelectPeer(b.Self()) {
 		t.Fatal("missing contact")
 	}
 	linkMail(t, a, b)
 	eventuallyRoom(t, func() bool { return len(a.Recent(10)) == 1 && a.Recent(10)[0].State == "Delivered" })
-	if b.Recent(10)[0].Name != "seele" || b.Recent(10)[0].At != first[0].At {
+	if b.Recent(10)[0].Color != 7 || b.Recent(10)[0].Name != "seele" || b.Recent(10)[0].At != first[0].At {
 		t.Fatal("archive")
 	}
 	time.Sleep(time.Millisecond * 300)
@@ -206,5 +213,60 @@ func TestCancelOfflineAndRevoke(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if b.Transfers().Incoming() || len(b.Recent(10)) != 0 {
 		t.Fatal("revoked queue sent")
+	}
+}
+
+func TestMessageColors(t *testing.T) {
+	da, db := t.TempDir(), t.TempDir()
+	a, b := mailNode(t, da, "seele"), mailNode(t, db, "Luna")
+	linkMail(t, a, b)
+	for i, c := range []int{1, 10, 3} {
+		if !a.SetColor(c) || a.Send("你好") != "" {
+			t.Fatal("send")
+		}
+		eventuallyRoom(t, func() bool { return len(b.Recent(10)) == i+1 })
+	}
+	if !b.SetColor(6) || b.Send("reply") != "" {
+		t.Fatal("reply")
+	}
+	eventuallyRoom(t, func() bool { return len(a.Recent(10)) == 4 })
+	aid, bid := a.Self(), b.Self()
+	a.Close()
+	b.Close()
+	for d, id := range map[string]string{da: bid, db: aid} {
+		n := mailNode(t, d, "changed")
+		if !n.SelectPeer(id) {
+			t.Fatal("peer")
+		}
+		rows := n.Recent(10)
+		for i, c := range []int{1, 10, 3, 6} {
+			if len(rows) != 4 || int(rows[i].Color) != c {
+				t.Fatal(rows)
+			}
+		}
+	}
+}
+
+func TestMailPaletteCompatibility(t *testing.T) {
+	var m directMessage
+	if json.Unmarshal([]byte(`{"Text":"legacy"}`), &m) != nil || m.Color != 0 || strings.Contains(string(encoded(m)), "Color") {
+		t.Fatal("legacy message")
+	}
+	for _, s := range []string{"0", "-1", "11", "null", "2.5", `"\\u001b[31m"`} {
+		if json.Unmarshal([]byte(`{"Color":`+s+"}"), &m) == nil {
+			t.Fatal("invalid color accepted", s)
+		}
+	}
+	m = directMessage{ID: randomID(), At: 1, Text: "text", Color: 3}
+	var old struct {
+		ID, Name, Text string
+		At             int64
+	}
+	if json.Unmarshal(encoded(m), &old) != nil || old.Text != m.Text || old.ID != m.ID {
+		t.Fatal("old reader")
+	}
+	m.Text = "\x1b[31m"
+	if validMail(m) {
+		t.Fatal("ANSI accepted")
 	}
 }

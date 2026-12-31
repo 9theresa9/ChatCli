@@ -40,15 +40,15 @@ func (l *launch) modeView(w, h, i int, display string) tea.View {
 	}
 	dim := func(s string) string { return paint(l.plain, 250, s) }
 	sep, mark, bar := "  ·  ", "❯ ", "─"
-	keys := "↑ ↓ select   Enter confirm   Esc close"
+	keys := "↑ ↓ select   Enter confirm   Esc Back"
 	if l.plain {
 		sep, mark, bar = "  -  ", "> ", "-"
-		keys = "Up/Down select   Enter confirm   Esc close"
+		keys = "Up/Down select   Enter confirm   Esc Back"
 	}
 	if w < 46 {
-		keys = "↑↓ Select  Enter OK  Esc"
+		keys = "↑↓ Select  Enter OK  Esc Back"
 		if l.plain {
-			keys = "Up/Dn  Enter OK  Esc"
+			keys = "Up/Dn  Enter OK  Esc Back"
 		}
 	}
 	// Anchor the selector first. Spend remaining rows on the welcome block.

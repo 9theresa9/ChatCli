@@ -240,7 +240,11 @@ func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 			}
 			delivered = p.Message.ID
 			if fresh {
-				n.emit(Event{Kind: Message, From: id, Text: labelText(*p.Message), Color: s.color})
+				color := int(p.Message.Color)
+				if color == 0 {
+					color = s.color
+				}
+				n.emit(Event{Kind: Message, From: id, Text: labelText(*p.Message), Color: color})
 			}
 		}
 		if p.File != nil {
@@ -272,11 +276,4 @@ func labelText(m directMessage) string {
 		return time.UnixMilli(m.At).Local().Format("2006-01-02 15:04:05") + " " + s
 	}
 	return "[unknown time] " + s
-}
-func (r DirectRow) Display() string {
-	side := "Peer"
-	if r.Sent {
-		side = "Me"
-	}
-	return fmt.Sprintf("#%d %s %s %s", r.Number, side, labelText(r.directMessage), r.State)
 }

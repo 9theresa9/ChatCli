@@ -103,7 +103,7 @@ with tempfile.TemporaryDirectory() as folder:
         wait_for("月亮 Fox")
         p.send("/avatar\r")
         wait_for("Penguin")
-        wait_for("Color 2")
+        wait_for("Color 7")
         p.send("\x1b")
         wait_for("Type / for commands")
         p.send("/quit\r")

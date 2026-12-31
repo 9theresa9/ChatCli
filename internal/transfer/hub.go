@@ -241,7 +241,7 @@ func (h *Hub) Status() string {
 		return h.note
 	}
 	if !j.incoming && !j.confirmed && j.data == nil {
-		return "Reading file...  /cancel"
+		return "Reading file...  Esc Cancel or /cancel"
 	}
 	p := j.offer
 	info := fmt.Sprintf("%s (%d bytes)", p.Name, p.Size)
@@ -263,10 +263,10 @@ func (h *Hub) Status() string {
 		if j.confirmed {
 			return "Queued: " + info + "   /cancel"
 		}
-		return "Queue " + info + " for this contact? /confirm or /cancel"
+		return "Queue " + info + " for this contact? /confirm or /cancel   Esc Cancel"
 	}
 	if !j.confirmed {
-		return fmt.Sprintf("Offer %s to %d online peer(s)? /confirm or /cancel", info, len(j.peers))
+		return fmt.Sprintf("Offer %s to %d online peer(s)? /confirm or /cancel   Esc Cancel", info, len(j.peers))
 	}
 	sent := 0
 	for _, s := range j.peers {
@@ -422,4 +422,22 @@ func (l *Link) Pending() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.active != nil && h.active.incoming && !h.active.confirmed && h.active.peers[l] != nil
+}
+
+// CancelPreview discards only an unconfirmed local draft, including a pending read.
+func (h *Hub) CancelPreview() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.active == nil || h.active.incoming || h.active.confirmed {
+		return false
+	}
+	h.active = nil
+	h.note = "Cancelled"
+	return true
+}
+
+func (h *Hub) Previewing() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.active != nil && !h.active.incoming && !h.active.confirmed
 }

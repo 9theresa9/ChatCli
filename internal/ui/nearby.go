@@ -84,7 +84,11 @@ func (m *model) resetSelection(note string) {
 func (m *model) choose(k tea.KeyPressMsg, now time.Time) tea.Cmd {
 	g := m.easy
 	if k.Code == tea.KeyEsc {
-		if g.stage == browse || g.stage == ended || g.stage == chatting {
+		if g.stage == remove {
+			g.stage = verify
+			return nil
+		}
+		if g.stage == browse || g.stage == ended {
 			m.back = true
 			return tea.Quit
 		}
@@ -99,7 +103,8 @@ func (m *model) choose(k tea.KeyPressMsg, now time.Time) tea.Cmd {
 		if m.Persistent() && strings.EqualFold(k.String(), "c") {
 			g.stage = chatting
 			m.clearDraft()
-			m.add(m.command("/chats"))
+			m.fromBrowse = true
+			m.showContacts()
 			return nil
 		}
 		switch k.Code {
@@ -195,7 +200,7 @@ func (m *model) panel() string {
 		if m.Persistent() {
 			b.WriteString("  C  " + inboxStatus(m.Client) + "\n")
 		}
-		b.WriteString("  Both people choose a device number and press Enter.   Esc Back\n\n")
+		b.WriteString("  Esc Back   Both people choose a device number and press Enter.\n\n")
 		if len(g.devices) == 0 {
 			if m.LAN() {
 				b.WriteString("  Looking for people on this Wi-Fi network...\n  Guest networks and client isolation can block discovery.\n")
@@ -217,9 +222,9 @@ func (m *model) panel() string {
 		fmt.Fprintf(&b, "\n  %s\n  Device > %s", g.note, string(m.input))
 	case verify, waiting, remove:
 		if m.width < 40 || m.height < 17 {
-			return "Resize to at least 40 x 17 to verify. Esc Back"
+			return "Esc Back   Resize to 40 x 17 to verify."
 		}
-		fmt.Fprintf(&b, "  Your fingerprint    %s\n%s\n\n  Their fingerprint    %s\n%s\n\n", chat.Nickname(id), chat.Fingerprint(id), chat.Nickname(g.selected.ID), chat.Fingerprint(g.selected.ID))
+		fmt.Fprintf(&b, "  Esc Cancel\n  Your fingerprint    %s\n%s\n\n  Their fingerprint    %s\n%s\n\n", chat.Nickname(id), chat.Fingerprint(id), chat.Nickname(g.selected.ID), chat.Fingerprint(g.selected.ID))
 		if g.stage == waiting {
 			b.WriteString("  Waiting for confirmation... N Cancel\n  Pairing expires in one minute.")
 		} else if g.stage == remove {
@@ -231,7 +236,7 @@ func (m *model) panel() string {
 			}
 		}
 	case ended:
-		b.WriteString("  Chat ended. Press Esc to go home.")
+		b.WriteString("  Chat ended. Esc Back")
 	}
 	return b.String()
 }

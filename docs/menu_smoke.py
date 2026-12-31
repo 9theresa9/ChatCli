@@ -51,6 +51,14 @@ with tempfile.TemporaryDirectory() as folder:
         assert x == y[2:] + y[:2]
         a.send("n")
         a.expect("Declined")
+        for waiting in (False, True):
+            a.send("1\r")
+            a.expect("N Decline")
+            if waiting:
+                a.send("y")
+                a.expect("Waiting for confirmation")
+            a.send("\x1b")
+            a.expect("Canceled")
         a.send("1\r")
         a.expect("N Decline")
         a.send("y")
@@ -80,6 +88,10 @@ with tempfile.TemporaryDirectory() as folder:
         a.send("/send\r")
         a.expect("Path >")
         a.send('"'+str(source)+'"\r')
+        a.expect("409600 bytes")
+        a.send("\x1b")
+        a.expect("Cancelled")
+        a.send('/send "'+str(source)+'"\r')
         a.expect("409600 bytes")
         assert b.expect(["测试 图片",pexpect.TIMEOUT],timeout=.5)==1
         a.send("/confirm\r")
