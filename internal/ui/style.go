@@ -98,44 +98,7 @@ func (l *launch) View() tea.View {
 		}
 		put(h-4, "  输入 1 到 10，按回车确认")
 	default:
-		start := 2
-		if w >= 46 && h >= 17 {
-			logo := mascot(l.plain, idx)
-			for i, line := range logo {
-				put(1+i, "  "+line)
-			}
-			put(2, lines[2]+"    "+tint(sky, "ChatCli"))
-			put(3, lines[3]+"    同一 Wi-Fi，直接聊天")
-			put(4, lines[4]+"    "+tint(muted, "尚未连接"))
-			start = 7
-		} else {
-			put(0, "  "+mini(l.plain, idx)+"  "+tint(sky, "ChatCli"))
-		}
-		spacing := 1
-		if h >= 22 {
-			spacing = 2
-		}
-		labels := []string{"同一 Wi-Fi 聊天", "本机模拟", "高级模式", "长期群聊"}
-		hints := []string{"和身边的朋友配对", "在两个窗口里试聊", "手动连接与好友管理", "创建、加入或打开上次的群"}
-		for i, label := range labels {
-			line := "  " + tint(sky, strconv.Itoa(i+1)) + "   " + label
-			if w >= 52 {
-				line += strings.Repeat(" ", max(1, 27-ansi.StringWidth(line))) + tint(muted, hints[i])
-			}
-			put(start+i*spacing, line)
-		}
-		foot := "  " + tint(iris, "C") + "   选择玩偶"
-		if w >= 40 {
-			foot += "         Esc 退出"
-		}
-		put(start+spacing*4, foot)
-		if w >= 64 && h >= 20 {
-			strip := "  "
-			for i := 1; i <= 10; i++ {
-				strip += mini(l.plain, i) + " "
-			}
-			put(start+spacing*4+2, strip)
-		}
+		return l.welcome(w, h, idx)
 	}
 	if l.notice != "" {
 		put(h-3, "  "+l.notice)
@@ -147,4 +110,48 @@ func (l *launch) View() tea.View {
 	}
 	lines[h-1] = "  " + tint(sky, prompt) + l.digits
 	return screen(bounded(lines, w), true)
+}
+
+var companionNames = []string{"小澜", "小莓", "青芽", "星芒", "小堇", "橘子", "蓝鲸", "桃子", "青柠", "暮云"}
+
+func (l *launch) welcome(w, h, i int) tea.View {
+	m := l.editor
+	m.console = &console{plain: l.plain}
+	m.width, m.height = w, h
+	tint := func(c int, s string) string { return paint(l.plain, c, s) }
+	name := tint(inks[i-1], companionNames[i-1])
+	title := tint(sky, "ChatCli")
+	status := "未连接"
+	head := "  " + mini(l.plain, i) + "  " + title + "  " + name + "  " + tint(muted, status)
+	var rows []string
+	if w >= 39 && h >= 14 {
+		head = ""
+		logo := mascot(l.plain, i)
+		for n, part := range logo {
+			line := "  " + part
+			switch n {
+			case 1:
+				line += "    " + title
+			case 2:
+				line += "    " + name + "   " + tint(muted, status)
+			case 3:
+				line += "    " + tint(muted, "同一 Wi-Fi 聊天")
+			}
+			rows = append(rows, line)
+		}
+	}
+	if l.help {
+		rows = append(rows, "", "  /wifi 私聊    /room 群聊", "  /local 本机试聊    /avatar 换玩偶", "  /advanced 高级模式    /quit 退出")
+	}
+	if l.notice != "" {
+		rows = append(rows, "", "  "+l.notice)
+	}
+	footer := "本机待命"
+	if l.plain {
+		footer += "   无色模式"
+	}
+	if l.help {
+		footer = "Esc 返回"
+	}
+	return m.commandView(head, rows, homeActions, footer)
 }

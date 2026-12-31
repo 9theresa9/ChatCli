@@ -10,8 +10,8 @@ def start(folder):
     p = pexpect.spawn(sys.argv[1], ["-dir", folder, "-still"],
                       dimensions=(24, 80), encoding="utf-8", timeout=16,
                       env=dict(os.environ, TERM="xterm-256color"))
-    p.expect("本机模拟")
-    p.send("2\r")
+    p.expect("输入 / 查看命令")
+    p.send("/loc\t\r")
     p.expect("我是")
     return p
 
@@ -56,8 +56,13 @@ with tempfile.TemporaryDirectory() as folder:
         assert b.expect(["你好朋友", pexpect.TIMEOUT], timeout=.5) == 1
         b.send("我收到啦\r")
         a.expect("我收到啦")
-        a.send("\x1b")
-        a.expect("高级模式")
+        a.send("/never-send\r")
+        a.expect("未知命令")
+        assert b.expect(["never-send", pexpect.TIMEOUT], timeout=.5) == 1
+        a.send("//斜线测试\r")
+        b.expect("/斜线测试")
+        a.send("/home\r")
+        a.expect("输入 / 查看命令")
         b.expect("会话已结束")
         for p in (a, b):
             p.sendcontrol("c")

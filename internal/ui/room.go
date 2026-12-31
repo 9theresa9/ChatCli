@@ -105,6 +105,36 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.String() == "ctrl+c" || v.String() == "ctrl+d" {
 			return u, tea.Quit
 		}
+		if u.page == talking {
+			if name, handled := m.slash(v, u.actions()); handled {
+				switch name {
+				case "":
+					return u, nil
+				case "/home":
+					return u.exit()
+				case "/quit", "/exit":
+					return u, tea.Quit
+				case "/help":
+					u.note = "输入 / 选命令，// 发送斜线，Esc 锁定"
+				case "/members":
+					u.page = members
+				case "/invite":
+					if u.started && u.snapshot.Self == u.snapshot.Owner {
+						u.page = pick
+					} else {
+						u.note = "仅联网群主可以邀请"
+					}
+				case "/history":
+					u.scroll(true)
+				case "/latest":
+					u.end = 0
+					u.refresh()
+				default:
+					u.note = "未知命令，输入 / 查看命令"
+				}
+				return u, nil
+			}
+		}
 		if v.Code == tea.KeyEsc {
 			u.reset()
 			u.note = ""
@@ -307,7 +337,7 @@ func (u *roomUI) enter(line string) {
 		if strings.TrimSpace(line) == "" {
 			return
 		}
-		if u.room.Send(line) != nil {
+		if u.room.Send(unescape(line)) != nil {
 			u.note = "未保存，请检查长度或磁盘"
 		} else {
 			u.end = 0
@@ -326,6 +356,7 @@ func (u *roomUI) View() tea.View {
 	}
 	prompt := "  选择 > "
 	var lines []string
+	var status string
 	add := func(v string) { lines = append(lines, "  "+v) }
 	switch u.page {
 	case unlock, repeatPass:
@@ -442,7 +473,7 @@ func (u *roomUI) View() tea.View {
 		if u.end > 0 {
 			hints = "历史 · PgUp / PgDn 翻页   Esc 回到最新"
 		}
-		title += "\n  " + paint(plain, muted, hints)
+		status = hints
 		lines = u.logLines()
 		if u.end != 0 {
 			lines = lines[:max(1, len(lines)-u.offset)]
@@ -457,14 +488,7 @@ func (u *roomUI) View() tea.View {
 	}
 	width := max(1, m.width-1)
 	if u.page == talking {
-		hdr := strings.Split(title, "\n")
-		title = hdr[0]
-		rows := lines
-		if m.height > 6 {
-			// Keep shortcuts above the viewport even when the log is full.
-			rows = append([]string{ansi.Truncate(hdr[1], width, "")}, rows[max(0, len(rows)-(m.height-5)):]...)
-		}
-		return compose(&m, title, rows, prompt)
+		return m.commandView(title, lines, u.actions(), status)
 	}
 	rows := strings.Split(ansi.Hardwrap(strings.Join(lines, "\n"), width, true), "\n")
 	return compose(&m, title, rows, prompt)

@@ -108,12 +108,12 @@ type model struct {
 	easy *guidedUI
 	back bool
 	*console
-	animate       bool
-	height, width int
-	history       []string
-	input         []rune
-	pos           int
-	overflow      bool
+	animate        bool
+	height, width  int
+	history        []string
+	input          []rune
+	pos, highlight int
+	overflow       bool
 }
 
 func (m *model) add(s string) {
@@ -195,6 +195,32 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.String() == "ctrl+c" || v.String() == "ctrl+d" {
 			return m, tea.Quit
 		}
+		if m.easy == nil || m.easy.stage == chatting {
+			if name, handled := m.slash(v, m.actions()); handled {
+				switch name {
+				case "":
+					return m, nil
+				case "/home":
+					m.back = true
+					return m, tea.Quit
+				case "/exit", "/quit":
+					return m, tea.Quit
+				case "/help":
+					if m.easy == nil {
+						m.add(help)
+					} else {
+						m.add("  /home 返回首页    /quit 退出    // 发送斜线")
+					}
+				default:
+					if m.easy == nil {
+						m.add(m.command(name))
+					} else {
+						m.add("  未知命令，输入 / 查看命令")
+					}
+				}
+				return m, nil
+			}
+		}
 		if m.easy != nil && (m.easy.stage != chatting || v.Code == tea.KeyEsc) {
 			return m, m.choose(v, time.Now())
 		}
@@ -208,14 +234,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.add("Input rejected. Max 4096 bytes")
 				break
 			}
-			if line == "/exit" {
-				return m, tea.Quit
-			}
-			if m.easy != nil && strings.HasPrefix(strings.TrimSpace(line), "/") {
-				m.add("按 Esc 返回首页，在高级模式中使用命令。")
-				break
-			}
 			if m.easy != nil {
+				line = unescape(line)
 				if strings.TrimSpace(line) == "" {
 					break
 				}
@@ -254,22 +274,16 @@ func (m *model) View() tea.View {
 			title += "    " + paint(m.plain, muted, "Esc 返回首页")
 		}
 	}
-	prompt := "> "
-	if !m.plain {
-		prompt = paint(false, sky, "❯ ")
-	}
-	if m.overflow {
-		prompt = "Ctrl+U > "
-	}
 	width := max(1, m.width-1)
 	rows := strings.Split(ansi.Hardwrap(strings.Join(m.history, "\n"), width, true), "\n")
-	return compose(m, title, rows, prompt)
+	return m.commandView(title, rows, m.actions(), "回车发送   // 发送斜线")
 }
 func (m *model) insert(text string) {
 	if !textsafe.Printable(text, network.MaxText) || len(string(m.input))+len(text) > network.MaxText {
 		m.overflow = true
 		return
 	}
+	m.highlight = 0
 	r := []rune(text)
 	m.input = slices.Insert(m.input, m.pos, r...)
 	m.pos += len(r)

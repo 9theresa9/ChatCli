@@ -10,6 +10,8 @@ import (
 )
 
 type launch struct {
+	editor                model
+	help                  bool
 	back, plain, picking  bool
 	width, height, avatar int
 	choice                int
@@ -24,6 +26,11 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		l.width, l.height = size.Width, size.Height
 		return l, nil
 	}
+	home := l.options == nil && !l.picking
+	if paste, ok := msg.(tea.PasteMsg); ok && home {
+		l.editor.insert(paste.Content)
+		return l, nil
+	}
 	k, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return l, nil
@@ -31,11 +38,37 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if k.String() == "ctrl+c" || k.String() == "ctrl+d" {
 		return l, tea.Quit
 	}
-	if l.options == nil && strings.EqualFold(k.Text, "c") {
-		l.picking = true
-		l.notice = ""
-		l.digits = ""
-		return l, nil
+	if home {
+		m := &l.editor
+		if name, handled := m.slash(k, homeActions); handled {
+			if name != "" {
+				return l.route(name)
+			}
+			return l, nil
+		}
+		if len(m.input) == 0 && strings.EqualFold(k.Text, "c") {
+			return l.route("/avatar")
+		}
+		switch k.Code {
+		case tea.KeyEsc:
+			if len(m.input) > 0 || l.help || l.notice != "" {
+				m.clearDraft()
+				l.help = false
+				l.notice = ""
+				return l, nil
+			}
+			return l, tea.Quit
+		case tea.KeyEnter:
+			line := string(m.input)
+			if m.overflow {
+				line = ""
+			}
+			m.clearDraft()
+			return l.route(line)
+		default:
+			m.edit(k)
+			return l, nil
+		}
 	}
 	switch k.Code {
 	case tea.KeyEsc:
@@ -44,10 +77,6 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			l.notice = ""
 			l.digits = ""
 			return l, nil
-		}
-		if l.options == nil {
-			l.choice = 0
-			return l, tea.Quit
 		}
 		l.options = nil
 		l.digits = ""
@@ -86,19 +115,37 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			l.selected = l.options[i-1]
 			return l, tea.Quit
 		}
-		switch i {
-		case 1:
-			items, err := network.Adapters(true)
-			l.options = append([]network.Adapter{}, items...)
-			if err != nil {
-				l.notice = "系统未能列出全部网卡，请检查网络设置。"
-			}
-		case 2, 3, 4:
-			l.choice = i
-			return l, tea.Quit
-		default:
-			l.notice = "请输入 1 到 4，按回车继续"
+	}
+	return l, nil
+}
+
+func (l *launch) route(name string) (tea.Model, tea.Cmd) {
+	l.notice = ""
+	l.help = false
+	switch name {
+	case "/wifi", "1":
+		items, err := network.Adapters(true)
+		l.options = append([]network.Adapter{}, items...)
+		if err != nil {
+			l.notice = "系统未能列出全部网卡，请检查网络设置。"
 		}
+	case "/local", "2":
+		l.choice = 2
+	case "/advanced", "3":
+		l.choice = 3
+	case "/room", "4":
+		l.choice = 4
+	case "/avatar":
+		l.picking = true
+	case "/help":
+		l.help = true
+	case "/quit", "/exit":
+		return l, tea.Quit
+	default:
+		l.notice = "请输入 / 选择命令"
+	}
+	if l.choice != 0 {
+		return l, tea.Quit
 	}
 	return l, nil
 }

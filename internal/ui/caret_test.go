@@ -35,7 +35,7 @@ func TestCursorSurvivesIncoming(t *testing.T) {
 	before := m.View()
 	m.Update(chat.Event{Text: "new message"})
 	after := m.View()
-	if before.Cursor == nil || after.Cursor == nil || before.Cursor.Position != after.Cursor.Position || before.Cursor.Y != 23 || before.Cursor.X != 9 {
+	if before.Cursor == nil || after.Cursor == nil || before.Cursor.Position != after.Cursor.Position || before.Cursor.Y != 21 || before.Cursor.X != 9 {
 		t.Fatalf("bad cursor %v %v", before.Cursor, after.Cursor)
 	}
 	if string(m.input) != "你好abc" {
@@ -52,7 +52,7 @@ func TestCursorSurvivesIncoming(t *testing.T) {
 	m.Update(tea.PasteMsg{Content: strings.Repeat("你好", 120)})
 	m.Update(tea.WindowSizeMsg{Width: 36, Height: 12})
 	v := m.View()
-	if v.Cursor.Y != 11 || v.Cursor.X >= 36 || v.Cursor.X < 2 {
+	if v.Cursor.Y != 9 || v.Cursor.X >= 36 || v.Cursor.X < 2 {
 		t.Fatal(v.Cursor)
 	}
 }

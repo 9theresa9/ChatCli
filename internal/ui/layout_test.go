@@ -13,7 +13,7 @@ func TestWelcomeAndFooter(t *testing.T) {
 		l := &launch{}
 		l.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 		v := l.View()
-		if v.Cursor == nil || v.Cursor.Y != sz[1]-1 || !strings.Contains(v.Content, "本机模拟") || !strings.Contains(v.Content, "ChatCli") {
+		if v.Cursor == nil || v.Cursor.Y != sz[1]-3 || !strings.Contains(v.Content, "输入 / 查看命令") || !strings.Contains(v.Content, "ChatCli") {
 			t.Fatalf("bad welcome at %v", sz)
 		}
 		for _, line := range strings.Split(v.Content, "\n") {

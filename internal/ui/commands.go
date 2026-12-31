@@ -123,7 +123,9 @@ func (u *console) command(line string) string {
 		u.Disconnect()
 		return "Offline"
 	}
-	if strings.HasPrefix(args[0], "/") {
+	if strings.HasPrefix(args[0], "//") {
+		line = unescape(line)
+	} else if strings.HasPrefix(args[0], "/") {
 		return help
 	}
 	if err := u.Send(line); err != "" {
