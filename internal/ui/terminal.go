@@ -2,23 +2,28 @@ package ui
 
 import (
 	"bufio"
+	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/chat"
 	"github.com/9theresa9/ChatCli/internal/network"
-	tea "github.com/charmbracelet/bubbletea"
+	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"github.com/charmbracelet/x/ansi"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 type Options struct {
-	Dir, LAN                     string
+	Dir, LAN, Color              string
 	Port                         int
 	Plain, Still, Line, Advanced bool
 }
 
 func Run(o Options) error {
+	if err := o.detect(); err != nil {
+		return err
+	}
 	if o.Advanced || o.Line || o.LAN != "" {
 		return run(o, &launch{choice: 3})
 	}
@@ -26,7 +31,7 @@ func Run(o Options) error {
 	for {
 		l := &launch{notice: notice}
 		notice = ""
-		if _, err := tea.NewProgram(l, tea.WithAltScreen()).Run(); err != nil {
+		if _, err := tea.NewProgram(l, colors(o.Plain)).Run(); err != nil {
 			return err
 		}
 		if l.choice == 0 {
@@ -66,7 +71,7 @@ func run(o Options, l *launch) error {
 		m.add(u.welcome())
 		m.add("/help  /friends  /local  /exit")
 	}
-	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	_, err = tea.NewProgram(m, colors(o.Plain)).Run()
 	l.back = m.back
 	return err
 }
@@ -102,6 +107,7 @@ type model struct {
 	height, width int
 	history       []string
 	input         []rune
+	pos           int
 	overflow      bool
 }
 
@@ -168,25 +174,44 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scan(time.Now())
 		}
 		return m, m.wait
-	case tea.KeyMsg:
-		if v.Type == tea.KeyCtrlC || v.Type == tea.KeyCtrlD {
+	case tea.PasteMsg:
+		if m.easy == nil || m.easy.stage == chatting {
+			m.insert(strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(v.Content))
+		}
+	case tea.KeyPressMsg:
+		if v.String() == "ctrl+c" || v.String() == "ctrl+d" {
 			return m, tea.Quit
 		}
-		if m.easy != nil && (m.easy.stage != chatting || v.Type == tea.KeyEsc) {
+		if m.easy != nil && (m.easy.stage != chatting || v.Code == tea.KeyEsc) {
 			return m, m.choose(v, time.Now())
 		}
-		switch v.Type {
-		case tea.KeyCtrlC, tea.KeyCtrlD:
-			return m, tea.Quit
-		case tea.KeyCtrlU:
+		if v.String() == "ctrl+u" {
 			m.input = nil
+			m.pos = 0
 			m.overflow = false
+			return m, nil
+		}
+		switch v.Code {
+		case tea.KeyLeft:
+			m.pos = max(0, m.pos-1)
+		case tea.KeyRight:
+			m.pos = min(len(m.input), m.pos+1)
+		case tea.KeyHome:
+			m.pos = 0
+		case tea.KeyEnd:
+			m.pos = len(m.input)
 		case tea.KeyBackspace:
-			if len(m.input) > 0 {
-				m.input = m.input[:len(m.input)-1]
+			if m.pos > 0 {
+				m.input = append(m.input[:m.pos-1], m.input[m.pos:]...)
+				m.pos--
+			}
+		case tea.KeyDelete:
+			if m.pos < len(m.input) {
+				m.input = append(m.input[:m.pos], m.input[m.pos+1:]...)
 			}
 		case tea.KeyEnter:
 			line := string(m.input)
+			m.pos = 0
 			m.input = nil
 			if m.overflow {
 				m.overflow = false
@@ -217,24 +242,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			} else {
 				m.add(m.command(line))
 			}
-		case tea.KeySpace, tea.KeyRunes:
-			r := v.Runes
-			if v.Type == tea.KeySpace {
-				r = []rune{' '}
-			}
-			if len(m.input)+len(r) > network.MaxText {
-				m.overflow = true
-			} else {
-				m.input = append(m.input, r...)
+		default:
+			if v.Text != "" {
+				m.insert(v.Text)
 			}
 		}
 	}
 	return m, nil
 }
 
-func (m *model) View() string {
+func (m *model) View() tea.View {
 	if m.easy != nil && m.easy.stage != chatting {
-		return m.panel()
+		return screen(m.panel(), m.easy.stage == browse)
 	}
 	state := "offline"
 	if s := m.Current(); s != nil {
@@ -248,19 +267,58 @@ func (m *model) View() string {
 	if !m.plain {
 		prompt = "❯ "
 	}
-	input := m.input
-	if n := max(1, (m.width-6)/2); len(input) > n {
-		input = input[len(input)-n:]
-		prompt = ".. "
-	}
 	if m.overflow {
-		prompt = "Too long! Ctrl+U "
+		prompt = "Ctrl+U > "
 	}
 	width := max(1, m.width-1)
 	rows := strings.Split(ansi.Hardwrap(strings.Join(m.history, "\n"), width, true), "\n")
-	count := max(1, m.height-5)
-	if len(rows) > count {
-		rows = rows[len(rows)-count:]
+	return compose(m, title, rows, prompt)
+}
+func (m *model) insert(text string) {
+	if !textsafe.Printable(text, network.MaxText) || len(string(m.input))+len(text) > network.MaxText {
+		m.overflow = true
+		return
 	}
-	return ansi.Truncate(title, width, "") + "\n\n" + strings.Join(rows, "\n") + "\n\n" + prompt + string(input) + "_"
+	r := []rune(text)
+	m.input = slices.Insert(m.input, m.pos, r...)
+	m.pos += len(r)
+}
+func screen(body string, caret bool) tea.View {
+	v := tea.NewView(body)
+	v.AltScreen = true
+	if caret {
+		last := body[strings.LastIndex(body, "\n")+1:]
+		v.Cursor = tea.NewCursor(ansi.StringWidth(last), strings.Count(body, "\n"))
+		v.Cursor.Shape = tea.CursorBar
+	}
+	return v
+}
+func compose(m *model, title string, rows []string, prompt string) tea.View {
+	width := max(1, m.width-1)
+	h := max(1, m.height)
+	if width <= ansi.StringWidth(prompt) {
+		prompt = ""
+	}
+	budget := width - ansi.StringWidth(prompt)
+	left := string(m.input[:m.pos])
+	if ansi.StringWidth(left) > budget {
+		cut := ansi.StringWidth(left) - budget
+		full := left
+		left = ansi.TruncateLeft(full, cut, "")
+		// A wide glyph straddling the left edge must be skipped as a whole.
+		if ansi.StringWidth(left) > budget {
+			left = ansi.TruncateLeft(full, cut+1, "")
+		}
+	}
+	right := ansi.Truncate(string(m.input[m.pos:]), max(0, budget-ansi.StringWidth(left)), "")
+	lines := make([]string, h)
+	if h > 1 {
+		lines[0] = ansi.Truncate(title, width, "")
+	}
+	count := min(len(rows), max(0, h-2))
+	copy(lines[max(0, h-1-count):], rows[len(rows)-count:])
+	lines[h-1] = prompt + left + right
+	v := screen(strings.Join(lines, "\n"), true)
+	v.Cursor.X = ansi.StringWidth(prompt + left)
+	return v
 }

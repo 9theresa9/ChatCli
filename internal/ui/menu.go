@@ -1,10 +1,10 @@
 package ui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
-	tea "github.com/charmbracelet/bubbletea"
 	"strconv"
 	"strings"
 )
@@ -19,14 +19,14 @@ type launch struct {
 
 func (l *launch) Init() tea.Cmd { return nil }
 func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	k, ok := msg.(tea.KeyMsg)
+	k, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return l, nil
 	}
-	switch k.Type {
-	case tea.KeyCtrlC, tea.KeyCtrlD:
-		l.choice = 0
+	if k.String() == "ctrl+c" || k.String() == "ctrl+d" {
 		return l, tea.Quit
+	}
+	switch k.Code {
 	case tea.KeyEsc:
 		if l.options == nil {
 			l.choice = 0
@@ -39,11 +39,9 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(l.digits) > 0 {
 			l.digits = l.digits[:len(l.digits)-1]
 		}
-	case tea.KeyRunes:
-		if k.Paste {
-			return l, nil
-		}
-		for _, r := range k.Runes {
+	default:
+
+		for _, r := range k.Text {
 			if r >= '0' && r <= '9' && len(l.digits) < 3 {
 				l.digits += string(r)
 			}
@@ -78,7 +76,7 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return l, nil
 }
 
-func (l *launch) View() string {
+func (l *launch) View() tea.View {
 	var b strings.Builder
 	b.WriteString("\n  [o^o]   ChatCli     选编号后按回车\n\n")
 	if l.options == nil {
@@ -96,6 +94,6 @@ func (l *launch) View() string {
 			b.WriteString("  未找到可用私网网卡，请检查 Wi-Fi。可返回选 3 手动连接。\n")
 		}
 	}
-	fmt.Fprintf(&b, "\n  %s\n  > %s_", l.notice, l.digits)
-	return b.String()
+	fmt.Fprintf(&b, "\n  %s\n  > %s", l.notice, l.digits)
+	return screen(b.String(), true)
 }

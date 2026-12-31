@@ -1,10 +1,10 @@
 package ui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/chat"
 	"github.com/9theresa9/ChatCli/internal/network"
-	tea "github.com/charmbracelet/bubbletea"
 	"strconv"
 	"strings"
 	"time"
@@ -79,9 +79,9 @@ func (m *model) resetSelection(note string) {
 	m.input = nil
 }
 
-func (m *model) choose(k tea.KeyMsg, now time.Time) tea.Cmd {
+func (m *model) choose(k tea.KeyPressMsg, now time.Time) tea.Cmd {
 	g := m.easy
-	if k.Type == tea.KeyEsc {
+	if k.Code == tea.KeyEsc {
 		if g.stage == browse || g.stage == ended || g.stage == chatting {
 			m.back = true
 			return tea.Quit
@@ -89,16 +89,14 @@ func (m *model) choose(k tea.KeyMsg, now time.Time) tea.Cmd {
 		m.resetSelection("已取消")
 		return nil
 	}
-	if k.Paste {
-		return nil
-	}
+
 	if g.stage == ended {
 		return nil
 	}
 	if g.stage == browse {
-		switch k.Type {
-		case tea.KeyRunes:
-			for _, r := range k.Runes {
+		switch k.Code {
+		default:
+			for _, r := range k.Text {
 				if r >= '0' && r <= '9' && len(m.input) < 2 {
 					m.input = append(m.input, r)
 				}
@@ -193,7 +191,7 @@ func (m *model) panel() string {
 			}
 			fmt.Fprintf(&b, "  %2d    %s  %s    %s\n", i+1, m.doll(d.Color), chat.Nickname(d.ID), state)
 		}
-		fmt.Fprintf(&b, "\n  %s\n  编号 > %s_", g.note, string(m.input))
+		fmt.Fprintf(&b, "\n  %s\n  编号 > %s", g.note, string(m.input))
 	case verify, waiting, remove:
 		if m.width < 40 || m.height < 17 {
 			return "请放大窗口至至少 40 列、17 行再核对指纹。Esc 返回"

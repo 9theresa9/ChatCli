@@ -1,11 +1,11 @@
 package ui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"errors"
 	"github.com/9theresa9/ChatCli/internal/chat"
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
-	tea "github.com/charmbracelet/bubbletea"
 	"net"
 	"strings"
 	"sync"
@@ -22,9 +22,9 @@ func TestBookAndUI(t *testing.T) {
 	defer n.Close()
 	u := &console{Client: n, plain: true}
 	m := &model{console: u, width: 80, height: 24}
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/color 8")})
-	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if !strings.Contains(m.View(), faces[7]) || strings.Contains(m.View(), "\x1b") {
+	m.Update(tea.KeyPressMsg{Text: "/color 8"})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !strings.Contains(m.View().Content, faces[7]) || strings.Contains(m.View().Content, "\x1b") {
 		t.Fatal("plain mode")
 	}
 	var wg sync.WaitGroup
@@ -100,7 +100,7 @@ func TestRejectAndCancel(t *testing.T) {
 	if chat.Fingerprint(c.ID) == chat.Fingerprint(a.Self()) || len(strings.Fields(chat.Fingerprint(c.ID))) != 8 {
 		t.Fatal("chat.Fingerprint")
 	}
-	key := func(ch rune) { m.choose(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{ch}}, time.Now()) }
+	key := func(ch rune) { m.choose(tea.KeyPressMsg{Text: string(ch), Code: ch}, time.Now()) }
 	key('n')
 	if g.stage != browse {
 		t.Fatal("rejection")
@@ -111,7 +111,7 @@ func TestRejectAndCancel(t *testing.T) {
 	if g.stage != waiting {
 		t.Fatal("approval missing")
 	}
-	m.choose(tea.KeyMsg{Type: tea.KeyEsc}, time.Now())
+	m.choose(tea.KeyPressMsg{Code: tea.KeyEsc}, time.Now())
 	if g.stage != browse || len(a.Snapshot().Friends) > 0 {
 		t.Fatal("cancel retained trust")
 	}
@@ -122,8 +122,8 @@ func TestAdapterSelection(t *testing.T) {
 	if l.choice != 0 {
 		t.Fatal("implicit choice")
 	}
-	l.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
-	l.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	l.Update(tea.KeyPressMsg{Text: "2"})
+	l.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !l.selected.IP.Equal(l.options[1].IP) {
 		t.Fatal("wrong interface")
 	}
