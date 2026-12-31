@@ -91,7 +91,10 @@ with tempfile.TemporaryDirectory() as folder:
         b.expect("seele: 并行消息")
         b.expect("Saved:")
         a.expect("1 delivered")
-        assert [p.read_bytes() for p in Path(folder+"/b/Received").glob("*/*.bin")]==[data]
+        assert not Path(folder+"/b/Exports").exists()
+        b.send("/export 1\r")
+        b.expect("Plaintext exported")
+        assert [p.read_bytes() for p in Path(folder+"/b/Exports").glob("*/*.bin")]==[data]
         picture = Path(folder) / "一 像素.png"
         picture.write_bytes(base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
@@ -103,9 +106,11 @@ with tempfile.TemporaryDirectory() as folder:
         b.send("/accept 2\r")
         b.expect("Saved:")
         a.expect("1 delivered")
-        assert [p.read_bytes() for p in Path(folder+"/b/Received").glob("*/*.png")] == [picture.read_bytes()]
+        assert not list(Path(folder+"/b/Exports").glob("*/*.png"))
         b.send("/view\r")
-        b.expect("No safe viewer")
+        b.expect("一 像素.png")
+        b.send("/export 1\r")
+        b.expect("Plaintext exported")
         for command in ["cancel","disconnect"]:
             time.sleep(.5)
             a.send('/send "'+str(source)+'"\r')
@@ -126,7 +131,7 @@ with tempfile.TemporaryDirectory() as folder:
             p.expect(pexpect.EOF)
             p.close()
             assert p.exitstatus == 0
-        assert len(list(Path(folder+"/b/Received").glob("*/*")))==2
+        assert len(list(Path(folder+"/b/Exports").glob("*/*")))==2
     finally:
         for p in (a, b):
             if p.isalive():

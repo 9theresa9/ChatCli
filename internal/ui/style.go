@@ -128,6 +128,9 @@ func (l *launch) welcome(w, h, i int) tea.View {
 	name := tint(inks[i-1], ansi.Truncate(display, max(2, w-19), "..."))
 	title := tint(sky, "ChatCli")
 	status := "Offline"
+	if l.background != nil {
+		status = "Unlocked"
+	}
 	head := "  " + l.look.face(l.plain) + "  " + title + "  " + name
 	if ansi.StringWidth(head)+len(status)+2 < w {
 		head += "  " + tint(muted, status)
@@ -157,6 +160,9 @@ func (l *launch) welcome(w, h, i int) tea.View {
 		rows = append(rows, "", "  "+l.notice)
 	}
 	footer := "Enter  Chat options"
+	if l.background != nil {
+		footer = inboxStatus(l.background) + "   /lock"
+	}
 	if l.plain {
 		footer += "   Plain mode"
 	}

@@ -24,7 +24,7 @@ func Nickname(id string) string {
 	return names[int(id[len(id)-1])%len(names)] + "-" + id[len(id)-4:]
 }
 
-// Guided pairing requires an explicit, fresh selection even for saved friends.
+// First pairing requires a fresh selection. Only previously verified devices reconnect.
 // A hint never writes to disk. Only a verified Noise peer that also completes
 // the encrypted application hello can commit the selected identity.
 func (n *Client) Authorize(c network.Candidate, now time.Time) bool {
@@ -55,7 +55,7 @@ func (n *Client) CancelPair() bool {
 
 func (n *Client) approvedLocked(id string) bool {
 	if n.guided {
-		return id != "" && n.permit.ID == id && n.permit.Valid(time.Now())
+		return n.known[id] || id != "" && n.permit.ID == id && n.permit.Valid(time.Now())
 	}
 	_, ok := n.Snapshot().Friends[id]
 	return ok
@@ -75,10 +75,11 @@ func (n *Client) activate(s *session) bool {
 		return false
 	default:
 	}
-	if n.active != nil || !n.approvedLocked(s.id) {
+	if n.sessions[s.id] != nil || n.active != nil && n.vault == nil || !n.approvedLocked(s.id) {
 		return false
 	}
-	if n.guided {
+	explicit := n.permit.ID == s.id
+	if n.guided && explicit {
 		p := n.Snapshot()
 		if _, exists := p.Friends[s.id]; !exists {
 			if len(p.Friends) >= 10 {
@@ -92,10 +93,29 @@ func (n *Client) activate(s *session) bool {
 		}
 		n.permit = network.Candidate{}
 	}
-	if n.radar != nil {
+	if n.radar != nil && n.vault == nil {
 		n.radar.Close()
 	}
-	n.active = s
+	if e := n.remember(s.id, true); e != nil {
+		return false
+	}
+	if n.sessions == nil {
+		n.sessions = make(map[string]*session)
+	}
+	if network.SupportsFiles(s.Conn) {
+		hub := n.Files
+		if n.vault != nil {
+			hub = n.boxes[s.id]
+		}
+		s.files = hub.Attach(s.id)
+	}
+	n.sessions[s.id] = s
+	if explicit || n.focus == s.id || !n.guided && n.focus == "" {
+		n.focus = s.id
+		n.active = s
+	}
+	n.workers.Add(1)
+	n.revision.Add(1)
 	return true
 }
 
@@ -104,7 +124,7 @@ func (n *Client) activate(s *session) bool {
 func (n *Client) TryPair(now time.Time) {
 	n.mu.Lock()
 	c := n.permit
-	can := c.Valid(now) && n.Self() < c.ID && len(n.slots) == 0 && n.active == nil
+	can := c.Valid(now) && n.Self() < c.ID && !n.dialing[c.ID] && n.active == nil
 	n.mu.Unlock()
 	if can {
 		n.Connect(c.Addr)

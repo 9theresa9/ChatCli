@@ -27,18 +27,32 @@ func Run(o Options) error {
 	if o.Advanced || o.Line || o.LAN != "" {
 		return run(o, &launch{choice: 3})
 	}
+	var bg *chat.Client
+	defer func() {
+		if bg != nil {
+			bg.Close()
+		}
+	}()
 	notice := ""
 	for {
-		l := &launch{prompt: notice != "", dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
+		l := &launch{background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
 		notice = ""
-		if _, err := tea.NewProgram(l, colors(o.Plain)).Run(); err != nil {
+		app := &launcher{launch: l}
+		_, err := tea.NewProgram(app, colors(o.Plain)).Run()
+		if closeErr := app.closeRoom(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
 			return err
 		}
 		if l.choice == 0 {
 			return nil
 		}
-		if err := run(o, l); err != nil {
-			if l.choice == 1 || l.choice == 2 {
+		bg = l.background
+		err = run(o, l)
+		bg = l.background
+		if err != nil {
+			if l.choice == 1 || l.choice == 2 || l.choice == 5 {
 				notice = err.Error()
 				continue
 			}
@@ -51,29 +65,55 @@ func Run(o Options) error {
 }
 
 func run(o Options, l *launch) error {
-	if l.choice == 4 {
-		return runRoom(o, l)
-	}
-	cfg := chat.Config{Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice != 3, Simulation: l.choice == 2, Adapter: l.selected}
+
+	cfg := chat.Config{Name: loadName(o.Dir), Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice == 1 || l.choice == 2, Simulation: l.choice == 2, Adapter: l.selected}
 	if l.choice == 1 {
 		cfg.LAN = l.selected.IP.String()
 	}
-	n, err := chat.Open(cfg)
-	if err != nil {
-		return err
+	var n *chat.Client
+	var err error
+	if l.choice == 5 && l.background != nil {
+		n = l.background
+	} else {
+		if !cfg.Simulation {
+			if l.background != nil {
+				l.background.Close()
+				l.background = nil
+			}
+			pass, e := privatePass(o.Dir, o.Line)
+			if e != nil {
+				return e
+			}
+			cfg.Pass = pass
+		}
+		n, err = chat.Open(cfg)
+		clear(cfg.Pass)
+		if err != nil {
+			return err
+		}
 	}
-	defer n.Close()
+	if l.choice == 1 || l.choice == 5 {
+		l.background = n
+		n.SelectPeer("")
+	} else {
+		defer n.Close()
+	}
 	u := &console{Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
 	if o.Line {
 		return u.lines()
 	}
 	m := &model{console: u, animate: !o.Still && !o.Plain, height: 24, width: 80}
-	if cfg.Guided {
+	if l.choice == 5 {
+		m.easy = &guidedUI{stage: chatting}
+		m.add(m.command("/chats"))
+	} else if cfg.Guided {
 		m.easy = &guidedUI{}
 	} else {
 		m.add(u.welcome())
 		m.add("/help  /friends  /local  /exit")
 	}
+	m.stop = make(chan struct{})
+	defer close(m.stop)
 	_, err = tea.NewProgram(m, colors(o.Plain)).Run()
 	l.back = m.back
 	return err
@@ -103,10 +143,13 @@ func (u *console) lines() error {
 }
 
 type model struct {
-	pathMode bool
-	fileNote string
-	easy     *guidedUI
-	back     bool
+	stop       chan struct{}
+	transcript string
+	revision   uint64
+	pathMode   bool
+	fileNote   string
+	easy       *guidedUI
+	back       bool
 	*console
 	animate        bool
 	height, width  int
@@ -130,6 +173,8 @@ func (m *model) wait() tea.Msg {
 	select {
 	case e := <-m.Events():
 		return e
+	case <-m.stop:
+		return nil
 	case <-m.Done():
 		return nil
 	}
@@ -158,6 +203,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = v.Width
 		m.height = v.Height
 	case refresh:
+		m.refreshInbox()
 		if m.easy == nil || m.easy.stage == chatting {
 			return m, pulse()
 		}
@@ -174,6 +220,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.blink = !m.blink
 		return m, m.timer()
 	case chat.Event:
+		if m.Persistent() {
+			m.refreshInbox()
+			if m.easy != nil && m.easy.stage != chatting {
+				m.scan(time.Now())
+			} else if v.Kind == chat.Notice || m.easy == nil && v.From == "" {
+				m.add(v.Text)
+			}
+			return m, m.wait
+		}
 		if m.easy != nil && v.From != "" {
 			if _, ok := m.Sender(v.From, v.Color); ok {
 				m.add("  " + m.doll(v.Color) + " " + chat.Nickname(v.From) + " > " + v.Text)
@@ -197,10 +252,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.easy == nil || m.easy.stage == chatting {
 			if m.pathMode {
-				return m, m.pathKey(v, m.Files)
+				return m, m.pathKey(v, m.Transfers())
 			}
 			if name, handled := m.slash(v, m.actions()); handled {
-				if cmd, ok := m.fileCommand(m.Files, name); ok {
+				if v, ok := m.privateCommand(name); ok {
+					m.history = nil
+					m.fileNote = ""
+					m.refreshInbox()
+					m.add(v)
+					return m, nil
+				}
+				if cmd, ok := m.fileCommand(m.Transfers(), name); ok {
 					return m, cmd
 				}
 				switch name {
@@ -240,7 +302,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.add("Input rejected. Max 4096 bytes")
 				break
 			}
-			if m.easy != nil {
+			if m.Persistent() {
+				m.history = nil
+				m.fileNote = ""
+				if m.easy != nil {
+					m.add(m.Send(unescape(line)))
+				} else {
+					m.add(m.command(line))
+				}
+				m.refreshInbox()
+			} else if m.easy != nil {
 				line = unescape(line)
 				if strings.TrimSpace(line) == "" {
 					break
@@ -275,15 +346,20 @@ func (m *model) View() tea.View {
 		state = "online #" + suffix(s.ID)
 	}
 	title := "ChatCli  " + m.doll(m.Snapshot().Color) + "  " + state + "  |  " + m.mode() + "  /help"
-	if m.easy != nil {
+	if m.Client != nil && m.Persistent() {
+		if id := m.Focus(); id != "" && m.Current() == nil {
+			state += " #" + suffix(id)
+		}
+		title = state + "   " + inboxStatus(m.Client)
+	} else if m.easy != nil {
 		title = "  " + m.doll(m.easy.selected.Color) + "  " + chat.Nickname(m.easy.selected.ID) + "    " + paint(m.plain, sky, "Connected")
 		if m.width >= 52 {
 			title += "    " + paint(m.plain, muted, "Esc Home")
 		}
 	}
 	width := max(1, m.width-1)
-	rows := strings.Split(ansi.Hardwrap(strings.Join(m.history, "\n"), width, true), "\n")
-	return m.commandView(title, m.fileRows(rows, m.Files), m.actions(), "Enter to send   // Send a slash")
+	rows := strings.Split(ansi.Hardwrap(m.transcript+"\n"+strings.Join(m.history, "\n"), width, true), "\n")
+	return m.commandView(title, m.fileRows(rows, m.Transfers()), m.actions(), "Enter to send   // Send a slash")
 }
 func (m *model) insert(text string) {
 	if !textsafe.Printable(text, network.MaxText) || len(string(m.input))+len(text) > network.MaxText {

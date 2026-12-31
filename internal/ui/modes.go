@@ -15,14 +15,14 @@ type chatMode struct {
 
 var modes = []chatMode{
 	{"Private chat", "/wifi",
-		[2]string{"Private chat connects two people on the same Wi-Fi.", "Messages disappear when you leave."},
-		[2]string{"Two people on the same Wi-Fi.", "No saved messages."}},
+		[2]string{"Private chat connects two people on the same Wi-Fi.", "Unlock encrypted history with your local passphrase."},
+		[2]string{"Two people on the same Wi-Fi.", "Encrypted local history."}},
 	{"Group room", "/room",
 		[2]string{"Group rooms keep encrypted chat history on this device.", "Unlock your room with your passphrase."},
 		[2]string{"Encrypted local history.", "Unlock with a passphrase."}},
 	{"Local test", "/local",
-		[2]string{"Open two windows on this computer to try a private chat.", "Choose Local test in both windows. No Wi-Fi needed."},
-		[2]string{"Open two windows on this PC.", "Pick Local test in both."}},
+		[2]string{"Open two windows on this computer to try a private chat.", "Temporary session. No history or Wi-Fi needed."},
+		[2]string{"Open two windows on this PC.", "Temporary. No history."}},
 }
 
 func (l *launch) modeView(w, h, i int, display string) tea.View {
@@ -62,13 +62,18 @@ func (l *launch) modeView(w, h, i int, display string) tea.View {
 	if h < 8 {
 		line, question, details = -1, -1, -2
 	}
+	state := "Not connected"
+	if l.background != nil {
+		state = "Unlocked"
+		put(line-1, "  "+inboxStatus(l.background))
+	}
 	if line >= 10 && w >= 58 {
 		logo := l.look.portrait(l.plain)
 		for n, part := range logo {
 			put(1+n, "  "+part)
 		}
 		lines[2] += "   " + paint(l.plain, l.look.ink(), "ChatCli") + sep + display
-		lines[3] += "   Local network" + sep + dim("Not connected")
+		lines[3] += "   Local network" + sep + dim(state)
 		lines[4] += "   Encrypted peer-to-peer chat"
 		put(8, "  New: Give your companion a name with "+accent("/name"))
 		if l.companion != "" {
@@ -78,7 +83,7 @@ func (l *launch) modeView(w, h, i int, display string) tea.View {
 	} else if line > 0 {
 		put(0, "  "+l.look.face(l.plain)+"  "+paint(l.plain, l.look.ink(), "ChatCli")+sep+display)
 		if line >= 4 {
-			put(1, "  Local network"+sep+dim("Not connected"))
+			put(1, "  Local network"+sep+dim(state))
 			put(2, "  Encrypted peer-to-peer chat")
 		}
 		if line >= 6 {

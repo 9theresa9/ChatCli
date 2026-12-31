@@ -83,7 +83,10 @@ func TestConsent(t *testing.T) {
 				t.Fatal("unexpected write")
 			}
 			if mode == "ok" {
-				path := b.Saved()
+				if len(files) != 0 {
+					t.Fatal("implicit plaintext")
+				}
+				path := strings.TrimPrefix(b.Catalog("/export", "1", true), "Plaintext exported: ")
 				actual, err := os.ReadFile(path)
 				if err != nil || !bytes.Equal(data, actual) || !strings.HasPrefix(path, dst) {
 					t.Fatal(path, err)
@@ -119,7 +122,7 @@ func TestInbox(t *testing.T) {
 		t.Fatal("oversize")
 	}
 	other := t.TempDir()
-	if os.Symlink(d, filepath.Join(other, "Received")) != nil {
+	if os.Symlink(d, filepath.Join(other, "Exports")) != nil {
 		t.Skip("no symlink support")
 	}
 	if _, e = save(other, "test.bin", raw); e == nil {
@@ -138,8 +141,8 @@ func TestImage(t *testing.T) {
 	if e := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 2, 2))); e != nil {
 		t.Fatal(e)
 	}
-	if !validImage("猫.png", b.Bytes()) || validImage("x.exe", b.Bytes()) || validImage("x.png", []byte("not a PNG")) || validImage("x.jpg", b.Bytes()) {
-		t.Fatal("format check")
+	if !strings.Contains(preview("猫.png", b.Bytes(), true), "猫.png") || !strings.Contains(preview("x.exe", b.Bytes(), true), "Not a supported image") {
+		t.Fatal("preview format")
 	}
 }
 func TestNoCrossLink(t *testing.T) {

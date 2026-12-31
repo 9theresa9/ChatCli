@@ -1,0 +1,120 @@
+package ui
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/9theresa9/ChatCli/internal/chat"
+)
+
+func inboxStatus(c *chat.Client) string {
+	if c == nil {
+		return ""
+	}
+	unread, files, online := 0, 0, 0
+	for _, p := range c.Chats() {
+		unread += p.Unread
+		if p.Invitation {
+			files++
+		}
+		if p.Online {
+			online++
+		}
+	}
+	return fmt.Sprintf("/chats  %d online  %d unread  %d offers", online, unread, files)
+}
+
+// Numbers refer to the last explicitly displayed list, even if another
+// conversation receives a message while the user is choosing.
+func (u *console) privateCommand(line string) (string, bool) {
+	if u.Client == nil || !u.Persistent() {
+		return "", false
+	}
+	f := strings.Fields(line)
+	if len(f) == 0 {
+		return "", false
+	}
+	switch f[0] {
+	case "/chats", "/contacts", "/chat":
+		if len(f) == 1 {
+			u.list = u.Chats()
+			if len(u.list) == 0 {
+				return "No paired contacts. Pair with /wifi first.", true
+			}
+			rows := []string{"Select with /chats N. Names are self-reported."}
+			for i, p := range u.list {
+				state := "offline"
+				if p.Online {
+					state = "online"
+				}
+				if p.Invitation {
+					state += " + file"
+				}
+				rows = append(rows, fmt.Sprintf("%d  %s #%s  %s  %d unread", i+1, p.Name, suffix(p.ID), state, p.Unread))
+			}
+			return strings.Join(rows, "\n"), true
+		}
+		i, e := strconv.Atoi(f[1])
+		if len(f) != 2 || e != nil || i < 1 || i > len(u.list) || !u.SelectPeer(u.list[i-1].ID) {
+			return "List contacts with /chats, then /chats N.", true
+		}
+		return "Selected #" + suffix(u.Focus()) + "   /history   /read N", true
+	case "/read":
+		if len(f) == 2 {
+			if i, e := strconv.Atoi(f[1]); e == nil && u.MarkRead(i) {
+				return "Marked read", true
+			}
+		}
+		return "Use /read N for a received message.", true
+	case "/history", "/earlier", "/tail":
+		n, end := 50, 0
+		switch {
+		case f[0] == "/earlier" && len(f) == 2:
+			end, _ = strconv.Atoi(f[1])
+			if end < 1 {
+				return "Use /earlier N", true
+			}
+		case f[0] == "/history" && len(f) == 1:
+		case f[0] == "/history" && len(f) == 2 || f[0] == "/tail" && len(f) == 3 && f[1] == "-n":
+			var ok bool
+			n, ok = parseCount(f[len(f)-1])
+			if !ok {
+				return "Use /history N or /tail -n N (up to 100 per page).", true
+			}
+		default:
+			return "Use /history N or /earlier N.", true
+		}
+		rows, e := u.History(end, n)
+		if e != nil {
+			return "History unavailable. Check your backup.", true
+		}
+		return directLines(rows), true
+	}
+	return "", false
+}
+func directLines(rows []chat.DirectRow) string {
+	var lines []string
+	for _, r := range rows {
+		lines = append(lines, r.Display())
+	}
+	if len(rows) > 0 && rows[0].Number > 1 {
+		lines = append(lines, fmt.Sprintf("Earlier: /earlier %d", rows[0].Number-1))
+	}
+	return strings.Join(lines, "\n")
+}
+func (m *model) refreshInbox() {
+	if m.console == nil || m.Client == nil || !m.Persistent() {
+		return
+	}
+	rev := m.Revision()
+	if rev == m.revision {
+		return
+	}
+	m.revision = rev
+	rows, e := m.History(0, 50)
+	m.transcript = directLines(rows)
+	if e != nil {
+		m.transcript = "Cannot read history. Check your backup."
+	}
+}

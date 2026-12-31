@@ -100,7 +100,8 @@ func TestRoomLifecycle(t *testing.T) {
 	c.start()
 	eventuallyRoom(t, func() bool { return a.View(0).Total == 4 && b.View(0).Total == 3 && c.View(0).Total == 2 })
 	c.mu.Lock()
-	m := c.posts[0]
+	m, readErr := c.read(0)
+	checkRoom(t, readErr)
 	e := c.record(m)
 	m.Text = "伪造"
 	bad := c.record(m)
@@ -195,5 +196,33 @@ func TestOfflineDuringInvite(t *testing.T) {
 	v := c.View(0)
 	if v.Total != 1 || v.Posts[0].Text != "新消息" {
 		t.Fatal("history boundary")
+	}
+}
+
+func TestRoomReceipts(t *testing.T) {
+	a := node(t)
+	checkRoom(t, a.Create("receipts"))
+	b := node(t)
+	invite(t, a, b)
+	checkRoom(t, a.Send("first"))
+	eventuallyRoom(t, func() bool { v := a.View(0).Posts[0]; return v.Delivered == 1 && v.At > 0 })
+	c := node(t)
+	invite(t, a, c)
+	eventuallyRoom(t, func() bool { return online(b.Room) == 3 })
+	if a.View(0).Posts[0].Read != 0 || c.MarkRead(1) || !b.MarkRead(1) {
+		t.Fatal("read boundary")
+	}
+	eventuallyRoom(t, func() bool { v := a.View(0).Posts[0]; return v.Read == 1 && v.Recipients == 1 })
+	checkRoom(t, a.Send("second"))
+	eventuallyRoom(t, func() bool { return a.View(0).Posts[1].Delivered == 2 })
+	if !c.MarkRead(1) || a.MarkRead(1) {
+		t.Fatal("wrong side")
+	}
+	eventuallyRoom(t, func() bool { return a.View(0).Posts[1].Read == 1 })
+	a.stop()
+	a.start()
+	v := a.View(0).Posts[1]
+	if v.Read != 1 || v.Recipients != 2 || v.Text != "second" {
+		t.Fatal(v)
 	}
 }

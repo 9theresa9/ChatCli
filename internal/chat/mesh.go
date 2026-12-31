@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/transfer"
 	"maps"
 	"net"
@@ -9,7 +10,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -28,11 +28,15 @@ type Participant struct {
 	Online bool
 }
 
-func (r *Room) View(end int) RoomView {
+func (r *Room) View(end int) RoomView { return r.ViewFrom(0, end) }
+
+// ViewFrom limits only the UI snapshot. Sync and replay checks use absolute
+// positions independently. Never decode more than one display window.
+func (r *Room) ViewFrom(first, end int) RoomView {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := r.meta.List
-	v := RoomView{Name: l.Name, Owner: l.Owner, Self: r.self, Problem: r.problem, Total: len(r.posts)}
+	v := RoomView{Name: l.Name, Owner: l.Owner, Self: r.self, Problem: r.problem, Total: r.store.Count()}
 	if time.Now().Before(r.until) {
 		v.Pending = r.permit
 	}
@@ -56,13 +60,39 @@ func (r *Room) View(end int) RoomView {
 			}
 		}
 	}
-	if end <= 0 || end > len(r.posts) {
-		end = len(r.posts)
+	if end <= 0 || end > r.store.Count() {
+		end = r.store.Count()
 	}
-	v.Posts = slices.Clone(r.posts[max(0, end-100):end])
-	for i := range v.Posts {
-		v.Posts[i].Signature = nil
+	first = max(0, min(first, end), end-100)
+	if r.damaged {
+		return v
 	}
+	if first != r.windowStart || end != first+len(r.window) {
+		old := r.window
+		next := make([]Post, 0, end-first)
+		for i := first; i < end; i++ {
+			if n := i - r.windowStart; n >= 0 && n < len(old) {
+				next = append(next, old[n])
+				continue
+			}
+			p, e := r.read(i)
+			if e != nil {
+				r.corrupt()
+				v.Problem = r.problem
+				return v
+			}
+			if r.decorate(&p, i+1) != nil {
+				r.corrupt()
+				v.Problem = r.problem
+				return v
+			}
+			p.Signature = nil
+			next = append(next, p)
+		}
+		r.windowStart = first
+		r.window = next
+	}
+	v.Posts = slices.Clone(r.window)
 	return v
 }
 
@@ -125,7 +155,7 @@ func (r *Room) Close() error {
 	r.wg.Wait()
 	clear(r.meta.Key)
 	r.key = nil
-	r.posts = nil
+	r.window = nil
 	r.transport = nil
 	r.meta = roomMeta{}
 	return r.store.Close()
@@ -197,7 +227,7 @@ const groupProtocol = "ChatCli/room/1"
 
 func (r *Room) authorized(id string) bool {
 	l := r.meta.List
-	return l.allows(id, l.Version) || id == r.permit && time.Now().Before(r.until)
+	return !r.damaged && (l.allows(id, l.Version) || id == r.permit && time.Now().Before(r.until))
 }
 func (r *Room) offer(id string, first bool, g greeting) (roster, bool) {
 	r.mu.Lock()
@@ -326,7 +356,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 	// roster invalidates this session. Reconnect before sending more history.
 	r.mu.Lock()
 	cursor := g.Resume
-	if cursor < 0 || cursor > len(r.posts) {
+	if cursor < 0 || cursor > r.store.Count() {
 		cursor = 0
 	}
 	r.mu.Unlock()
@@ -338,11 +368,13 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 	ack := me.Resume
 	// The initial ACK reports what was requested, even if our log rolled back.
 	expected := g.Resume
+	var ackReceipt *receipt
 	for {
 		page, ok := r.page(c, id, list.Version, cursor, ack)
 		if !ok {
 			return
 		}
+		page.ReceiptAck = ackReceipt
 		if files != nil {
 			page.File = files.Next()
 		}
@@ -355,12 +387,14 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 		if files != nil && incoming.File != nil {
 			files.Receive(incoming.File)
 		}
+		ackReceipt = incoming.Receipt
+		advanced := page.Receipt != nil || incoming.Receipt != nil || page.Next != cursor || incoming.Next != ack
 		cursor = page.Next
 		expected = cursor
 		ack = incoming.Next
 		delay := 400 * time.Millisecond
-		if len(page.Posts) > 0 || len(incoming.Posts) > 0 {
-			delay = 80 * time.Millisecond
+		if len(page.Posts) > 0 || len(incoming.Posts) > 0 || advanced {
+			delay = 8 * time.Millisecond
 		}
 		// Each data round already waits for the remote response. Keep
 		// heartbeat pacing for idle links, including unsolicited packets.
@@ -376,23 +410,32 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 }
 
 type roomPage struct {
-	File      *transfer.Packet `json:",omitempty"`
-	Version   uint64
-	Next, Ack int
-	Posts     []Post
+	Receipt, ReceiptAck *receipt         `json:",omitempty"`
+	File                *transfer.Packet `json:",omitempty"`
+	Version             uint64
+	Next, Ack           int
+	Posts               []Post
 }
 
 func (r *Room) page(c net.Conn, id string, v uint64, cursor, ack int) (roomPage, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := r.meta.List
-	if r.peers[id] != c || v != l.Version || !l.allows(id, v) {
+	if r.damaged || cursor < 0 || cursor > r.store.Count() || r.peers[id] != c || v != l.Version || !l.allows(id, v) {
 		return roomPage{}, false
 	}
 	p := roomPage{Version: v, Ack: ack, Next: cursor}
-	budget := 42000
-	for p.Next < len(r.posts) && len(p.Posts) < 4 && p.Next-cursor < 256 {
-		m := r.posts[p.Next]
+	if e := r.store.View(func(tx *history.Tx) error { _, m, e := frontReceipt(tx, r.receiptKey(id)); p.Receipt = m; return e }); e != nil {
+		r.corrupt()
+		return roomPage{}, false
+	}
+	budget := 41000
+	for p.Next < r.store.Count() && len(p.Posts) < 4 && p.Next-cursor < 256 {
+		m, e := r.read(p.Next)
+		if e != nil {
+			r.corrupt()
+			return roomPage{}, false
+		}
 		p.Next++
 		if m.Author != id && l.allows(id, m.Version) && l.allows(m.Author, m.Version) {
 			// Leave space for a file chunk even when JSON expands HTML characters.
@@ -416,12 +459,28 @@ func (r *Room) ingest(c net.Conn, id string, v uint64, p roomPage) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := r.meta.List
-	if p.Next < 0 || p.Next > history.MaxRecords || len(p.Posts) > 4 || r.peers[id] != c || v != l.Version || v != p.Version || !l.allows(id, v) {
+	if r.damaged || p.Next < 0 || len(p.Posts) > 4 || r.peers[id] != c || v != l.Version || v != p.Version || !l.allows(id, v) {
 		return false
 	}
 	for _, m := range p.Posts {
 		if !l.allows(id, m.Version) || r.record(m) != nil {
 			return false
+		}
+	}
+	if e := r.applyReceipts(id, p); e != nil {
+		return false
+	}
+	if m := p.Receipt; m != nil {
+		// Only this sender's visible counters changed. Keep the verified window.
+		for i := range r.window {
+			row := &r.window[i]
+			if row.Author == r.self && row.Seq == m.Seq {
+				if e := r.counters(row); e != nil {
+					r.corrupt()
+					return false
+				}
+				break
+			}
 		}
 	}
 	// Advance only after all posts are durable. A crash before checkpoint
@@ -452,4 +511,10 @@ func (r *Room) learn(id string, next roster) {
 	if r.save(next) != nil {
 		r.problem = "Could not update members"
 	}
+}
+
+func (r *Room) Count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.store.Count()
 }

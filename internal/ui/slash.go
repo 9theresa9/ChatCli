@@ -10,21 +10,28 @@ import (
 type actionItem struct{ name, description string }
 
 var homeActions = []actionItem{
-	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Create or open a room"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"},
+	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Create or open a room"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/chats", "Saved contacts"}, {"/lock", "Lock private chats"}, {"/quit", "Quit ChatCli"},
 }
-var chatActions = []actionItem{{"/send", "Send a file or picture"}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/view", "View last received image"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
+var chatActions = []actionItem{{"/send", "Send a file or picture"}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/files", "Browse saved files"}, {"/view", "Preview image N"}, {"/export", "Export plaintext copy N"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
 var advancedActions = append([]actionItem{
 	{"/status", "Connection status"}, {"/friends", "List friends"}, {"/addr", "Show address"}, {"/color", "Change color"}, {"/lan", "Choose adapter"}, {"/local", "Listen locally"}, {"/connect", "Connect to address"}, {"/disconnect", "Disconnect"}, {"/trust", "Trust a verified peer"}, {"/forget", "Remove friend"},
 }, chatActions...)
 
 func (u *roomUI) actions() []actionItem {
-	items := []actionItem{{"/members", "List members"}, {"/history", "Scroll back"}, {"/latest", "Jump to latest"}}
+	items := []actionItem{{"/members", "List members"}, {"/history", "Browse or set count"}, {"/tail", "Show last N with -n"}, {"/latest", "Jump to latest"}, {"/read", "Mark received #N read"}}
 	if u.started && u.snapshot.Self == u.snapshot.Owner {
 		items = append(items, actionItem{"/invite", "Invite someone"})
 	}
 	return append(items, chatActions...)
 }
 func (m *model) actions() []actionItem {
+	if m.console != nil && m.Client != nil && m.Persistent() {
+		base := chatActions
+		if m.easy == nil {
+			base = advancedActions
+		}
+		return append([]actionItem{{"/chats", "List or select with N"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...)
+	}
 	if m.easy == nil {
 		return advancedActions
 	}

@@ -96,6 +96,12 @@ func (m *model) choose(k tea.KeyPressMsg, now time.Time) tea.Cmd {
 		return nil
 	}
 	if g.stage == browse {
+		if m.Persistent() && strings.EqualFold(k.String(), "c") {
+			g.stage = chatting
+			m.clearDraft()
+			m.add(m.command("/chats"))
+			return nil
+		}
 		switch k.Code {
 		default:
 			for _, r := range k.Text {
@@ -115,6 +121,11 @@ func (m *model) choose(k tea.KeyPressMsg, now time.Time) tea.Cmd {
 				return nil
 			}
 			g.selected = g.devices[i-1]
+			if m.Persistent() && m.SelectPeer(g.selected.ID) {
+				g.stage = chatting
+				m.refreshInbox()
+				return nil
+			}
 			g.stage = verify
 			g.note = ""
 			g.deadline = now.Add(time.Minute)
@@ -181,6 +192,9 @@ func (m *model) panel() string {
 	}
 	switch g.stage {
 	case browse:
+		if m.Persistent() {
+			b.WriteString("  C  " + inboxStatus(m.Client) + "\n")
+		}
 		b.WriteString("  Both people choose a device number and press Enter.   Esc Back\n\n")
 		if len(g.devices) == 0 {
 			if m.LAN() {
@@ -194,6 +208,9 @@ func (m *model) panel() string {
 			state := "Unverified"
 			if _, ok := p.Friends[d.ID]; ok {
 				state = "Saved / verify again"
+				if m.Persistent() {
+					state = "Saved"
+				}
 			}
 			fmt.Fprintf(&b, "  %2d    %s  %s    %s\n", i+1, m.doll(d.Color), chat.Nickname(d.ID), state)
 		}

@@ -53,8 +53,14 @@ func Listen(ip string, port int) (net.Listener, error) {
 
 type Transport struct{ secure *noise.Transport }
 
-func New(key crypto.PrivKey) (*Transport, error) {
-	t, err := noise.New(noise.ID, key, []upgrader.StreamMuxer{{ID: fileMux}})
+func New(key crypto.PrivKey) (*Transport, error)        { return newTransport(key, false) }
+func NewMailbox(key crypto.PrivKey) (*Transport, error) { return newTransport(key, true) }
+func newTransport(key crypto.PrivKey, mail bool) (*Transport, error) {
+	mux := []upgrader.StreamMuxer{{ID: fileMux}}
+	if mail {
+		mux = []upgrader.StreamMuxer{{ID: mailMux}, {ID: fileMux}}
+	}
+	t, err := noise.New(noise.ID, key, mux)
 	if err != nil {
 		return nil, err
 	}
@@ -108,11 +114,18 @@ func Exchange(c net.Conn, ownColor int) (int, error) {
 
 // Noise negotiates our text/file multiplexing capability. A legacy peer
 // with no common extension continues using only the original text frames.
+const mailMux = "/chatcli/mail/1"
+
+func SupportsMail(c net.Conn) bool {
+	s, ok := c.(sec.SecureConn)
+	return ok && s.ConnState().StreamMultiplexer == mailMux
+}
+
 const fileMux = "/chatcli/text-file/1"
 
 func SupportsFiles(c net.Conn) bool {
 	s, ok := c.(sec.SecureConn)
-	return ok && s.ConnState().StreamMultiplexer == fileMux
+	return ok && (s.ConnState().StreamMultiplexer == fileMux || SupportsMail(c))
 }
 func Pump(c net.Conn, out <-chan string, receive func(string), files *transfer.Link) {
 	finished := make(chan struct{})

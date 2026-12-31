@@ -47,6 +47,10 @@ func (m *model) fileCommand(files *transfer.Hub, line string) (tea.Cmd, bool) {
 	}
 	switch cmd {
 	case "/send":
+		if strings.HasPrefix(strings.TrimSpace(arg), "--") {
+			m.fileNote = commandHelp[cmd]
+			return nil, true
+		}
 		if strings.TrimSpace(arg) == "" {
 			m.pathMode = true
 			m.fileNote = ""
@@ -69,8 +73,8 @@ func (m *model) fileCommand(files *transfer.Hub, line string) (tea.Cmd, bool) {
 			files.Answer(n, cmd == "/accept")
 			m.fileNote = ""
 		}
-	case "/view":
-		m.fileNote = files.View()
+	case "/view", "/files", "/export":
+		m.fileNote = files.Catalog(cmd, arg, m.plain)
 	default:
 		return nil, false
 	}

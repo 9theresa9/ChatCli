@@ -9,6 +9,7 @@ import time
 
 import pexpect
 import pyte
+from picture_fixture import white_png
 
 
 class Window:
@@ -37,6 +38,8 @@ class Window:
             self.line(self.secret)
             self.wait("Create a room")
         else:
+            self.wait("Last 50")
+            self.line("")
             self.wait("Open offline")
 
     def line(self, text):
@@ -124,12 +127,38 @@ with tempfile.TemporaryDirectory() as root:
         end = time.monotonic()
         b.wait("1 delivered, 1 declined")
         assert not (Path(c.path)/"Received").exists()
-        assert [p.read_bytes() for p in Path(a.path).glob("Received/*/"+file.name)] == [data]
+        for w, direction in [(a,"Received"), (b,"Sent")]:
+            paths = list(Path(w.path).glob("data/*/"+direction+"/Files/*.enc"))
+            assert len(paths) == n and all(data[:1024] not in p.read_bytes() for p in paths)
+        assert not list(Path(c.path).glob("data/*/Received/Files/*"))
+        assert not (Path(a.path)/"Exports").exists()
         print(f"run={n} bytes={len(data)} accept_to_saved={end-start:.3f}s", flush=True)
     if runs > 1:
         for w in (a,b,c):
             w.stop()
         sys.exit(0)
+    png = white_png()
+    picture = Path(root) / "群 图片.png"
+    picture.write_bytes(b"invalid picture fixture")
+    b.line('/send "' + str(picture) + '"')
+    b.wait("Image rejected")
+    b.line("/confirm")
+    b.wait("Image rejected")
+    picture.write_bytes(png)
+    b.line('/send "' + str(picture) + '"')
+    assert f"({len(png)} bytes)" in b.wait("2 online peer")
+    b.line("/confirm")
+    for w in (a, c):
+        w.wait("/accept 2")
+    c.line("/decline 2")
+    a.line("/accept 2")
+    a.wait("Saved: Encrypted #2")
+    b.wait("1 delivered, 1 declined")
+    for w, direction in ((a, "Received"), (b, "Sent")):
+        paths = list(Path(w.path).glob(f"data/*/{direction}/Pictures/*.enc"))
+        assert len(paths) == 1 and png not in paths[0].read_bytes()
+        assert len(list(Path(w.path).glob(f"data/*/{direction}/Files/*.enc"))) == 1
+    assert not list(Path(c.path).glob("data/*/Received/Pictures/*"))
     a.line("/members")
     a.wait("Remove member #")
     a.proc.send("\x1b")
@@ -155,6 +184,19 @@ with tempfile.TemporaryDirectory() as root:
     b.line("2")
     a.wait("seele: 你好朋友")
     a.wait("群主离线")
+    a.line("/files")
+    a.wait("群 文件1.bin")
+    a.line("/view 2")
+    a.wait("@@@@@@@@")
+    assert not (Path(a.path) / "Exports").exists()
+    a.line("/export 2")
+    a.wait("Plaintext exported")
+    assert [p.read_bytes() for p in Path(a.path).glob("Exports/*/*.png")] == [png]
+    a.line("/files")
+    a.wait("群 文件1.bin")
+    a.line("/export 1")
+    a.wait("Plaintext exported")
+    assert [p.read_bytes() for p in Path(a.path).glob("Exports/*/"+file.name)] == [data]
     a.stop()
     b.stop()
     print("PASS three windows, cross-check, owner offline, draft, restart, catch-up")

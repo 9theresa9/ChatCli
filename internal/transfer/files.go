@@ -77,7 +77,7 @@ func save(dir, name string, data []byte) (string, error) {
 		return "", e
 	}
 	defer root.Close()
-	const inbox = "Received"
+	const inbox = "Exports"
 	if e = root.Mkdir(inbox, 0700); e != nil && !os.IsExist(e) {
 		return "", e
 	}

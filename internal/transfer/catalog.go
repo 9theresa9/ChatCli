@@ -1,0 +1,133 @@
+package transfer
+
+import (
+	"fmt"
+	"github.com/9theresa9/ChatCli/internal/history"
+	"strconv"
+	"strings"
+)
+
+func Archived(dir string, s *history.Store, group bool) *Hub {
+	h := New(dir)
+	h.vault = s
+	h.group = group
+	if group {
+		h.scope = "room"
+	}
+	return h
+}
+func (h *Hub) Focus(peer string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.group && h.scope != peer {
+		h.scope = peer
+		h.saved = ""
+		h.note = ""
+		return h.restore()
+	}
+	return nil
+}
+func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte) (int, error) {
+	if h.vault == nil {
+		return 0, nil
+	}
+	var n int
+	name := offer.Name
+	// Prepare and Receive validate the immutable snapshot outside the lock.
+	image := pictureFormat(name) != ""
+	err := h.vault.Update(func(t *history.Tx) error {
+		var e error
+		n, e = t.AddFile(scope, peer, name, sent, image, data)
+		if e == nil && !h.group {
+			if sent {
+				return t.Put("offer/"+scope, queuedFile{offer, n})
+			}
+			return t.Put("answer/"+scope+"/"+offer.ID, "done")
+		}
+		return e
+	})
+	return n, err
+}
+func (h *Hub) Catalog(cmd, arg string, plain bool) string {
+	h.mu.Lock()
+	scope := h.scope
+	data := h.temporary
+	name := h.tempName
+	h.mu.Unlock()
+	arg = strings.TrimSpace(arg)
+	n := 0
+	if arg != "" {
+		v, e := strconv.Atoi(arg)
+		if e != nil || v < 1 {
+			return "Use a file number from /files."
+		}
+		n = v
+	}
+	if cmd == "/export" && n == 0 {
+		return "Use /export N to write a plaintext copy."
+	}
+	if h.vault != nil {
+		if scope == "" {
+			return "Select a conversation first."
+		}
+		var rows []string
+		err := h.vault.View(func(t *history.Tx) error {
+			total, e := t.FileCount(scope)
+			if e != nil {
+				return e
+			}
+			if n == 0 {
+				n = total
+			}
+			if cmd == "/files" {
+				if n > total {
+					return history.ErrLocked
+				}
+				for i := n; i > max(0, n-8); i-- {
+					a, e := t.Info(scope, i)
+					if e != nil {
+						return e
+					}
+					rows = append(rows, fmt.Sprintf("#%d %s %s %s (%d bytes)", i, a.Ref.Path[5:11], strings.Split(a.Ref.Path, "/")[2], a.Name, a.Size))
+				}
+				if n > 8 {
+					rows = append(rows, fmt.Sprintf("Earlier: /files %d", n-8))
+				}
+				return nil
+			}
+			a, b, e := t.File(scope, n)
+			if e != nil {
+				return e
+			}
+			name, data = a.Name, b
+			return nil
+		})
+		if err != nil {
+			return "Could not open encrypted file. Check /files and your backup."
+		}
+		if cmd == "/files" {
+			if len(rows) == 0 {
+				return "No files saved."
+			}
+			return strings.Join(rows, "\n") + "\n/view N   /export N (plaintext)"
+		}
+	} else {
+		if len(data) == 0 || n > 1 {
+			return "No file in this temporary session."
+		}
+		if cmd == "/files" {
+			return "#1 " + name + " (temporary)"
+		}
+	}
+	if cmd == "/view" {
+		return preview(name, data, plain)
+	}
+	if cmd != "/export" {
+		return "Unknown file command"
+	}
+	path, e := save(h.dir, name, data)
+	if e != nil {
+		return "Export failed. Check disk space and folder permissions."
+	}
+	return "Plaintext exported: " + displayPath(path)
+}

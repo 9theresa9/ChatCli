@@ -34,6 +34,9 @@ func (n *Client) Trust(idText, alias string) string {
 func (n *Client) Forget(id string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if e := n.forgetPrivate(id); e != nil {
+		return "Cannot revoke. Check storage."
+	}
 	p := n.Snapshot()
 	delete(p.Friends, id)
 	if !n.devices.Save(p) {

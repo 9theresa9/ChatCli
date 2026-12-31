@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/9theresa9/ChatCli/internal/chat"
@@ -18,6 +19,8 @@ type roomPage int
 const (
 	unlock roomPage = iota
 	repeatPass
+	restore
+	customCount
 	action
 	naming
 	connection
@@ -31,32 +34,33 @@ const (
 )
 
 type roomUI struct {
-	editor               model
-	room                 *chat.Room
-	dir                  string
-	fresh, back, started bool
-	page                 roomPage
-	confirmation         []byte
-	note, target         string
-	adapters             []network.Adapter
-	snapshot             chat.RoomView
-	end, offset          int
+	inbox                         string
+	editor                        model
+	room                          *chat.Room
+	dir                           string
+	fresh, back, started          bool
+	page                          roomPage
+	confirmation                  []byte
+	note, target                  string
+	adapters                      []network.Adapter
+	snapshot                      chat.RoomView
+	end, offset, first, selection int
 }
 
-func runRoom(o Options, l *launch) error {
-	u := &roomUI{dir: o.Dir, fresh: !chat.HasRoom(o.Dir), editor: model{console: &console{name: loadName(o.Dir), plain: o.Plain}, width: 80, height: 24}}
-	_, e := tea.NewProgram(u, colors(o.Plain)).Run()
+func (u *roomUI) close() error {
 	clear(u.editor.input)
 	clear(u.confirmation)
 	if u.room != nil {
-		if err := u.room.Close(); e == nil {
-			e = err
-		}
+		return u.room.Close()
 	}
-	l.back = u.back
-	return e
+	return nil
 }
-func (u *roomUI) Init() tea.Cmd { return pulse() }
+
+type roomTick struct{ owner *roomUI }
+
+func (u *roomUI) Init() tea.Cmd {
+	return tea.Tick(350*time.Millisecond, func(time.Time) tea.Msg { return roomTick{u} })
+}
 func (u *roomUI) reset() {
 	clear(u.editor.input)
 	u.editor.input = nil
@@ -67,7 +71,7 @@ func (u *roomUI) refresh() {
 	if u.room == nil {
 		return
 	}
-	u.snapshot = u.room.View(u.end)
+	u.snapshot = u.room.ViewFrom(u.first, u.end)
 	if u.page == waitingRoom {
 		s := u.snapshot
 		for _, p := range s.Members {
@@ -90,11 +94,14 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = v.Width
 		m.height = v.Height
-	case refresh:
+	case roomTick:
+		if v.owner != u {
+			return u, nil
+		}
 		u.refresh()
-		return u, pulse()
+		return u, u.Init()
 	case tea.PasteMsg:
-		if u.page <= repeatPass || u.page == naming {
+		if u.page <= repeatPass || u.page == naming || u.page == customCount {
 			m.insert(v.Content)
 		}
 		if u.page == talking {
@@ -104,11 +111,28 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.String() == "ctrl+c" || v.String() == "ctrl+d" {
 			return u, tea.Quit
 		}
+		if u.page == restore || u.page == customCount {
+			return u.restoreKey(v)
+		}
 		if u.page == talking {
 			if u.room != nil && m.pathMode {
 				return u, m.pathKey(v, u.room.Files)
 			}
 			if name, handled := m.slash(v, u.actions()); handled {
+				if name == "/read" || strings.HasPrefix(name, "/read ") {
+					n, _ := strconv.Atoi(strings.TrimPrefix(name, "/read "))
+					u.note = "Use /read N for a received message on this page."
+					for _, p := range u.snapshot.Posts {
+						if n == p.Number && u.room.MarkRead(n) {
+							u.note = "Marked read"
+							break
+						}
+					}
+					return u, nil
+				}
+				if u.historyCommand(name) {
+					return u, nil
+				}
 				if u.room != nil {
 					if cmd, ok := m.fileCommand(u.room.Files, name); ok {
 						return u, cmd
@@ -131,8 +155,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					} else {
 						u.note = "Only the online owner can invite people"
 					}
-				case "/history":
-					u.scroll(true)
+
 				case "/latest":
 					u.end = 0
 					u.refresh()
@@ -271,10 +294,12 @@ func (u *roomUI) unlock() {
 		return
 	}
 	u.room = r
+	u.first = r.Count()
 	u.page = action
 	u.refresh()
 	if u.snapshot.Owner != "" {
-		u.page = connection
+		u.selection = 1
+		u.page = restore
 	}
 }
 func (u *roomUI) start(a network.Adapter) {
@@ -366,6 +391,8 @@ func (u *roomUI) View() tea.View {
 	var status string
 	add := func(v string) { lines = append(lines, "  "+v) }
 	switch u.page {
+	case restore, customCount:
+		return u.restoreView()
 	case unlock, repeatPass:
 		prompt = "  Passphrase > "
 		if u.fresh {
@@ -481,6 +508,9 @@ func (u *roomUI) View() tea.View {
 			hints = "History   PgUp / PgDn Scroll   Esc Latest"
 		}
 		status = hints
+		if u.inbox != "" {
+			status = u.inbox + "  " + status
+		}
 		lines = u.logLines()
 		if u.end != 0 {
 			lines = lines[:max(1, len(lines)-u.offset)]
@@ -488,7 +518,7 @@ func (u *roomUI) View() tea.View {
 		prompt = paint(plain, sky, "  > ")
 	}
 	if u.note != "" {
-		add(u.note)
+		lines = append(lines, strings.Split(ansi.Hardwrap("  "+u.note, max(1, m.width-1), true), "\n")...)
 	}
 	if s.Problem != "" {
 		add(s.Problem)
@@ -513,7 +543,7 @@ func (u *roomUI) logLines() []string {
 		if s.Self == p.Author {
 			name = "Me"
 		}
-		lines = append(lines, "  "+mini(plain, p.Color)+" "+name+" > "+p.Text)
+		lines = append(lines, "  "+mini(plain, p.Color)+" "+name+" > "+p.Display())
 	}
 	return strings.Split(ansi.Hardwrap(strings.Join(lines, "\n"), max(1, u.editor.width-1), true), "\n")
 }
@@ -523,7 +553,7 @@ func (u *roomUI) logLines() []string {
 func (u *roomUI) scroll(up bool) {
 	step := max(1, u.editor.height-6)
 	if u.end == 0 {
-		if !up || u.snapshot.Total == 0 {
+		if !up || len(u.snapshot.Posts) == 0 {
 			return
 		}
 		u.end = u.snapshot.Total
@@ -535,7 +565,7 @@ func (u *roomUI) scroll(up bool) {
 			u.offset = min(limit, u.offset+step)
 			return
 		}
-		if u.end > len(u.snapshot.Posts) {
+		if u.end-u.first > len(u.snapshot.Posts) {
 			u.end -= len(u.snapshot.Posts)
 			u.offset = 0
 			u.refresh()

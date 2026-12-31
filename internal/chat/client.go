@@ -2,6 +2,7 @@ package chat
 
 import (
 	"fmt"
+	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
@@ -11,10 +12,13 @@ import (
 	"net"
 
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type Config struct {
+	Name               string
+	Pass               []byte
 	Color              int
 	Dir, LAN           string
 	Port               int
@@ -40,7 +44,11 @@ func Open(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot open identity or profile")
 	}
-	transport, err := network.New(key)
+	makeTransport := network.NewMailbox
+	if cfg.Simulation {
+		makeTransport = network.New
+	}
+	transport, err := makeTransport(key)
 	if err != nil {
 		return nil, fmt.Errorf("Noise initialization failed")
 	}
@@ -48,19 +56,45 @@ func Open(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
-	n := &Client{Files: transfer.New(dir), adapter: cfg.Adapter, guided: guided, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
+	n := &Client{dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, guided: guided, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16), done: make(chan struct{})}
 
+	if !cfg.Simulation {
+		n.vault, err = openPrivate(dir, n.Self(), cfg.Pass)
+		if err != nil {
+			ln.Close()
+			return nil, err
+		}
+		n.Files = transfer.Archived(dir, n.vault, false)
+		for id := range n.Snapshot().Friends {
+			if e := n.remember(id, false); e != nil {
+				n.vault.Close()
+				ln.Close()
+				return nil, e
+			}
+		}
+
+	}
 	if cfg.Color != 0 && !n.SetColor(cfg.Color) {
 		ln.Close()
+		if n.vault != nil {
+			n.vault.Close()
+		}
 		return nil, fmt.Errorf("Could not save your avatar")
 	}
 	if guided {
 		r, e := network.Discover(cfg.Adapter, b.Self.String(), ln.Addr().(*net.TCPAddr).Port, b.Snapshot().Color)
 		if e != nil {
 			ln.Close()
+			if n.vault != nil {
+				n.vault.Close()
+			}
 			return nil, fmt.Errorf("Discovery failed. Check your adapter and ports or use /advanced. %w", e)
 		}
 		n.radar = r
+		if n.vault != nil {
+			n.workers.Add(1)
+			go n.reconnect()
+		}
 	}
 	go n.accept(ln, n.lan)
 	return n, nil
@@ -81,42 +115,66 @@ type Event struct {
 	Color      int
 }
 type session struct {
+	files *transfer.Link
+	mail  bool
 	net.Conn
 	id    string
 	color int
 	out   chan string
 }
 type Client struct {
-	Files   *transfer.Hub
-	adapter network.Adapter
-	devices *identity.Book
-	radar   *network.Radar
-	ln      net.Listener
-	port    int
-	secure  *network.Transport
-	lan     bool
-	events  chan Event
-	slots   chan struct{}
-	done    chan struct{}
-	mu      sync.Mutex
-	active  *session
-	guided  bool
-	permit  network.Candidate
+	name, dir, focus string
+	known, dialing   map[string]bool
+	sessions         map[string]*session
+	boxes            map[string]*transfer.Hub
+	revision         atomic.Uint64
+	closeOnce        sync.Once
+	vault            *history.Store
+	workers          sync.WaitGroup
+	Files            *transfer.Hub
+	adapter          network.Adapter
+	devices          *identity.Book
+	radar            *network.Radar
+	ln               net.Listener
+	port             int
+	secure           *network.Transport
+	lan              bool
+	events           chan Event
+	slots            chan struct{}
+	done             chan struct{}
+	mu               sync.Mutex
+	active           *session
+	guided           bool
+	permit           network.Candidate
 }
 
 func (n *Client) current() *session { n.mu.Lock(); defer n.mu.Unlock(); return n.active }
-func (n *Client) Close() {
+func (n *Client) Close()            { n.closeOnce.Do(n.shutdown) }
+func (n *Client) shutdown() {
 	close(n.done)
 	if n.radar != nil {
 		n.radar.Close()
 	}
 	n.ln.Close()
-	if s := n.current(); s != nil {
+	n.mu.Lock()
+	for _, s := range n.sessions {
 		s.Close()
+	}
+	n.mu.Unlock()
+	n.workers.Wait()
+	if n.vault != nil {
+		n.vault.Close()
 	}
 }
 
 func (n *Client) emit(e Event) {
+	if n.guided && n.vault != nil {
+		select {
+		case n.events <- e:
+		default:
+		}
+		return
+	}
 	if n.guided && e.Kind == Notice {
 		// Unsolicited handshake failures must not flood the menu.
 		return
@@ -135,7 +193,7 @@ func (n *Client) accept(ln net.Listener, lan bool) {
 		}
 		n.mu.Lock()
 		source := c.RemoteAddr().(*net.TCPAddr).IP
-		if ln != n.ln || (n.guided && !n.adapter.Accepts(source)) || !network.Allowed(source, lan) || n.active != nil {
+		if ln != n.ln || (n.guided && !n.adapter.Accepts(source)) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
 			n.mu.Unlock()
 			c.Close()
 			continue
@@ -203,24 +261,39 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 		n.emit(Event{Text: "Peer refused or incompatible. Check both /friends lists and versions"})
 		return
 	}
-	s := &session{c, id, color, make(chan string, 8)}
+	s := &session{Conn: c, id: id, color: color, out: make(chan string, 8), mail: network.SupportsMail(c)}
 	if !n.activate(s) {
 		return
 	}
+	defer n.workers.Done()
 	defer func() {
 		n.mu.Lock()
-		n.active = nil
+		if n.active == s {
+			n.active = nil
+		}
+		delete(n.sessions, id)
+		n.revision.Add(1)
 		n.mu.Unlock()
 		n.emit(Event{Kind: Disconnected, Text: "Disconnected " + id})
 	}()
 	n.emit(Event{Kind: Connected, Text: fmt.Sprintf("Online %s (color %d)", id, color)})
 
-	var files *transfer.Link
-	if network.SupportsFiles(c) {
-		files = n.Files.Attach(id)
+	files := s.files
+	if files != nil {
 		defer files.Close()
 	}
-	network.Pump(c, s.out, func(body string) { n.emit(Event{Kind: Message, From: id, Text: body, Color: color}) }, files)
+	if s.mail {
+		n.mailLoop(s, raw == nil, files)
+		return
+	}
+	network.Pump(c, s.out, func(body string) {
+		if n.saveDirect(id, directMessage{ID: randomID(), Text: body}, false) != nil {
+			c.Close()
+			n.emit(Event{Text: "History write failed. Check disk space."})
+			return
+		}
+		n.emit(Event{Kind: Message, From: id, Text: body, Color: color})
+	}, files)
 }
 
 func (n *Client) Address() string {
@@ -286,9 +359,31 @@ func (n *Client) Send(line string) string {
 	if !textsafe.Printable(line, network.MaxText) {
 		return "Invalid text"
 	}
-	s := n.current()
+	n.mu.Lock()
+	s, id, name := n.active, n.focus, n.name
+	eligible := n.known[id]
+	n.mu.Unlock()
+	if eligible && (s == nil || s.mail) {
+		_, e := n.persist(id, directMessage{ID: randomID(), Text: line, Name: name, At: time.Now().UnixMilli()}, true, true)
+		if e != nil {
+			return "Not saved. Check private history and disk space."
+		}
+		return ""
+	}
+	if s != nil && n.vault != nil && name != "" {
+		line = name + ": " + line
+		if len(line) > network.MaxText {
+			return "Invalid text"
+		}
+	}
 	if s == nil {
 		return "Offline. Use /connect"
+	}
+	if len(s.out) == cap(s.out) {
+		return "Queue full"
+	}
+	if n.saveDirect(s.id, directMessage{ID: randomID(), Text: line, At: time.Now().UnixMilli()}, true) != nil {
+		return "History write failed. Check disk space."
 	}
 	select {
 	case s.out <- line:

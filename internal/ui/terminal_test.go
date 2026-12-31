@@ -15,7 +15,7 @@ import (
 
 func TestBookAndUI(t *testing.T) {
 	dir := t.TempDir()
-	n, err := chat.Open(chat.Config{Dir: dir})
+	n, err := chat.Open(chat.Config{Dir: dir, Pass: []byte("test passphrase")})
 	if err != nil {
 		t.Fatal(err)
 	}

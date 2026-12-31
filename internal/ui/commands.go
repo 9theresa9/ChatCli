@@ -12,6 +12,7 @@ import (
 )
 
 type console struct {
+	list []chat.Conversation
 	*chat.Client
 	plain, blink bool
 	name         string
@@ -50,6 +51,21 @@ func (u *console) command(line string) string {
 	}
 	if !textsafe.Printable(line, network.MaxText) {
 		return "Invalid text (1..4096 UTF-8 bytes, printable only)"
+	}
+	if v, ok := u.privateCommand(line); ok {
+		return v
+	}
+	if u.Persistent() && u.Focus() != "" {
+		m := model{console: u}
+		if cmd, ok := m.fileCommand(u.Transfers(), strings.TrimSpace(line)); ok {
+			if cmd != nil {
+				cmd()
+			}
+			if m.pathMode {
+				return commandHelp["/send"]
+			}
+			return m.fileNote + " " + u.Transfers().Status()
+		}
 	}
 	p := u.Snapshot()
 	s := u.Current()
@@ -129,7 +145,9 @@ func (u *console) command(line string) string {
 	} else if strings.HasPrefix(args[0], "/") {
 		return help
 	}
-	line = named(u.name, line)
+	if !u.Persistent() {
+		line = named(u.name, line)
+	}
 	if err := u.Send(line); err != "" {
 		return err
 	}

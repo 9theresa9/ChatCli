@@ -12,7 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// The name is applied to outgoing chat text only, never to discovery.
+// The name is shared with authenticated contacts only, never to discovery.
 const nameFile = "companion.name"
 
 func validName(s string) bool {
@@ -73,6 +73,9 @@ func (l *launch) rename(name string) {
 	if storeName(l.dir, name) != nil {
 		l.notice = "Could not save your local name."
 		return
+	}
+	if l.background != nil {
+		l.background.SetName(name)
 	}
 	l.companion = name
 	l.renaming = false

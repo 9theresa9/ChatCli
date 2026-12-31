@@ -1,0 +1,45 @@
+# Go 审阅导航
+
+路径相对 `internal/`。主入口仍是根目录 `main.go`。先读下面四条链路，再按需要进入具体协议。
+
+## 私聊输入与落盘
+
+- `ui/terminal.go` 中 `Run` 持有后台客户端。选 Wi-Fi 后只在选定网卡发现，Esc 保留收件，首页 `/lock` 或退出调用 `Client.Close`。单独打开 `/chats` 使用回环地址。模拟身份不写私聊库。
+- `ui/inbox.go` 的 `privateCommand` 固定最后一次列出的设备 ID，避免排序变化选错人。`chat/client.go` 的 `Send` 捕获当前目标、名字、随机 ID 与发送时间。`chat/private.go` 的 `persist` 在同一事务写密文引用、按方向及设备隔离的去重键、队列位置及计数。重复 ID 必须对应相同内容。
+- `history/archive.go` 的 `Store.Update` 在 bbolt 提交前同步并关闭分片。目录按本地首次写入日期分类，文字按约 16 MiB 分片。事务失败不会发布新引用，可能留下无引用密文。重开后发现尾部多出字节会另开分片，短文件会报错。目录暴露日期、方向、类别、大小和访问痕迹。备份要同时保留索引库和 data，不能只拷贝数据库。
+
+## 重连与回执
+
+- `chat/inbox.go` 的 `reconnect` 只拨已验证的候选。经 `network/transport.go` 的 `Authenticate` 核对实际身份，`chat/pairing.go` 的 `activate` 在客户端锁内复核许可并安装唯一会话。连接表与当前查看对象分开。关闭时停止发现和监听，关闭连接，等待会话退出再关库。
+- `chat/mail.go` 的 `mailLoop` 用 `network.Round` 交换队头。只有接收事务成功后才回复 Delivered。`applyAck` 只对当前身份及匹配 ID 推进队列。断线可重试，Read 不回退。`MarkRead` 只由明确命令触发，持久化待发已读。回执代表已认证设备的声明，无法证明人眼看过。老客户端不产生新回执。
+- `chat/contacts.go` 的 `Forget` 撤销自动连接，作废待发队列并关闭会话。按 ID 隔离历史，不会把旧消息改投给同名新密钥。旧私聊设备密钥和好友配置沿用原权限策略，历史口令只保护历史库。无法抵御已控制本机、回滚完整目录、对端自行复制等情况。
+
+## 群消息
+
+`ui/room.go` → `chat/room.go` 的 `Send`、`record` → `history/index.go` 的 `AppendBatch`。UTC 时间随文字签名，旧客户端仍可验签。成员版本、作者、序号和签名确定消息身份。`chat/receipts.go` 的 `track` 与记录一起提交接收名单或待回执。`chat/mesh.go` 的 `page`、`ingest` 在当前成员连接交换有界页面，回执只发给作者，按签名摘要、序号、身份和加入版本核对。群锁保护名单、同步位置和窗口，网络等待在锁外。详见 [rooms.md](rooms.md)。
+
+## 附件链路
+
+`transfer/view.go` 的 `decodePicture` 从文件起始位置用 Go 标准库检查格式、尺寸和实际解码结果。PNG、JPG、JPEG、GIF 校验失败会终止操作。发送时在后台读取快照后校验，接收时在校验摘要后独立检查，均在 Hub 锁外完成。确认和归档不再解码，预览复用本次解码结果。旧队列中归入 Files 的图片不会自动重发，旧记录保留。普通附件不走图片解码。
+
+`ui/files.go` 接受路径 → `transfer/hub.go` 的 `Prepare` 后台读取 → `Confirm` 归档 → `transfer/outbox.go` 恢复私聊邀请。每个联系人一个任务，群聊一个任务。先确认邀请再分块，经偏移、长度和 SHA-256 检查后保存。接收方写入时释放 Hub 锁，进入保存阶段后不再允许取消。私聊中断后从头邀请，已保存或拒绝的邀请按 ID 回复原结果。群附件不进补齐队列。`transfer/catalog.go` 的 `Catalog` 负责浏览、内存预览和显式导出，导出的普通文件请自行保护。
+
+## 验证
+
+在仓库根目录执行，固定发现端口的测试请串行运行。所有数据来自独立临时目录。
+
+```sh
+go mod verify
+go vet ./...
+go test -count=1 ./...
+go test -race -count=1 ./...
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -o ../chatcli .
+# 以下 PTY 脚本需 Linux、pexpect 和 pyte
+CHATCLI_TEST_HOME=1 python3 docs/smoke.py ../chatcli
+python3 docs/slash_smoke.py ../chatcli
+python3 docs/menu_smoke.py ../chatcli
+python3 docs/room_smoke.py ../chatcli
+python3 docs/restore_smoke.py ../chatcli ../old-chatcli
+CHATCLI_MILLION=1 go test -p 1 -timeout 15m -count=1 -v -run TestMillion ./internal/chat ./internal/history
+CHATCLI_BENCH_BINARY="$(realpath ../chatcli)" go test -count=1 -v -run TestHistoryTiming ./internal/chat
+```

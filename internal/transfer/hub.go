@@ -1,5 +1,5 @@
-// Package transfer owns ephemeral offers on already authenticated live links.
-// It never looks up peers, adds connections, forwards, or records history.
+// Package transfer owns file offers on already authenticated live links.
+// It never looks up peers, adds connections, or forwards files.
 package transfer
 
 import (
@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/9theresa9/ChatCli/internal/history"
 	"sync"
 	"time"
 )
@@ -34,6 +35,7 @@ type stream struct {
 	last   time.Time
 }
 type job struct {
+	number       int
 	offer        Packet
 	incoming     bool
 	data         []byte
@@ -42,21 +44,31 @@ type job struct {
 	done, failed int
 }
 type Hub struct {
-	mu          sync.Mutex
-	dir         string
-	links       map[*Link]bool
-	active      *job
-	serial      int
-	note, saved string
-	reading     bool
+	vault           *history.Store
+	group           bool
+	scope, tempName string
+	temporary       []byte
+	mu              sync.Mutex
+	dir             string
+	links           map[*Link]bool
+	active          *job
+	serial          int
+	note, saved     string
+	reading         bool
 }
 
 func New(dir string) *Hub { return &Hub{dir: dir, links: make(map[*Link]bool)} }
 func (h *Hub) Attach(id string) *Link {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !h.group && h.scope != id {
+		h.scope = id
+		h.note = ""
+		h.saved = ""
+	}
 	l := &Link{h: h, peer: id}
 	h.links[l] = true
+	h.invite(l)
 	return l
 }
 func (l *Link) Close() {
@@ -72,6 +84,16 @@ func (h *Hub) finish(l *Link, note string, success bool) {
 		return
 	}
 	delete(j.peers, l)
+	if h.durable() && !j.incoming && j.confirmed {
+		if note == "Disconnected" {
+			j.data = nil
+			return
+		}
+		if !h.clearOffer() {
+			h.note = "Cannot update file queue. Check disk."
+			return
+		}
+	}
 	if success {
 		j.done++
 	} else {
@@ -101,7 +123,7 @@ func (h *Hub) Prepare(path string) (func(), error) {
 			peers[l] = &stream{last: time.Now()}
 		}
 	}
-	if len(peers) == 0 {
+	if len(peers) == 0 && !h.durable() {
 		return nil, errors.New("No online peers with file support.")
 	}
 	j := &job{peers: peers}
@@ -110,6 +132,9 @@ func (h *Hub) Prepare(path string) (func(), error) {
 	h.note = ""
 	return func() {
 		name, data, e := readSource(path)
+		if e == nil {
+			_, e = decodePicture(name, data)
+		}
 		digest := fmt.Sprintf("%x", sha256.Sum256(data))
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -133,7 +158,23 @@ func (h *Hub) Confirm() {
 	if j == nil || j.incoming || j.confirmed || j.data == nil {
 		return
 	}
+	if h.vault != nil {
+		peer := h.scope
+		if h.group {
+			peer = "room"
+		}
+		number, e := h.storeFile(h.scope, peer, j.offer, true, j.data)
+		j.number = number
+		if e != nil {
+			h.note = "Cannot archive. Check disk space. No invitation sent."
+			h.active = nil
+			return
+		}
+	}
 	j.confirmed = true
+	if h.durable() {
+		j.data = nil
+	}
 	for l, s := range j.peers {
 		s.phase = "waiting"
 		s.last = time.Now()
@@ -161,6 +202,12 @@ func (h *Hub) Answer(number int, accept bool) {
 	}
 }
 func (h *Hub) stop(l *Link, why string) {
+	if h.active.incoming && h.durable() && (why == "Declined" || why == "Cancelled") {
+		if h.vault.Update(func(tx *history.Tx) error { return tx.Put("answer/"+h.scope+"/"+h.active.offer.ID, "cancel") }) != nil {
+			h.note = "Cannot save decision"
+			return
+		}
+	}
 	if h.active.confirmed || h.active.incoming {
 		l.control = &Packet{ID: h.active.offer.ID, Op: "cancel"}
 	}
@@ -170,6 +217,13 @@ func (h *Hub) Cancel() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.active != nil {
+		if len(h.active.peers) == 0 {
+			if h.clearOffer() {
+				h.active = nil
+				h.note = "Cancelled"
+			}
+			return
+		}
 		for l, s := range h.active.peers {
 			if s.phase == "saving" {
 				continue
@@ -186,7 +240,7 @@ func (h *Hub) Status() string {
 	if j == nil {
 		return h.note
 	}
-	if !j.incoming && j.data == nil {
+	if !j.incoming && !j.confirmed && j.data == nil {
 		return "Reading file...  /cancel"
 	}
 	p := j.offer
@@ -194,13 +248,22 @@ func (h *Hub) Status() string {
 	if j.incoming {
 		for l, s := range j.peers {
 			if !j.confirmed {
-				return fmt.Sprintf("File from #%s: %s\nSaved unencrypted. /accept %d or /decline %d", l.peer[max(0, len(l.peer)-8):], info, h.serial, h.serial)
+				if h.vault == nil {
+					return fmt.Sprintf("File from #%s: %s\nTemporary only. /accept %d or /decline %d", l.peer[max(0, len(l.peer)-8):], info, h.serial, h.serial)
+				}
+				return fmt.Sprintf("File from #%s: %s\nEncrypted locally. /accept %d or /decline %d", l.peer[max(0, len(l.peer)-8):], info, h.serial, h.serial)
 			}
 			if s.phase == "saving" {
 				return "Verifying and saving " + info
 			}
 			return fmt.Sprintf("Receiving %s  %d%%  /cancel", info, 100*s.offset/p.Size)
 		}
+	}
+	if len(j.peers) == 0 {
+		if j.confirmed {
+			return "Queued: " + info + "   /cancel"
+		}
+		return "Queue " + info + " for this contact? /confirm or /cancel"
 	}
 	if !j.confirmed {
 		return fmt.Sprintf("Offer %s to %d online peer(s)? /confirm or /cancel", info, len(j.peers))
@@ -224,7 +287,7 @@ func (l *Link) Next() *Packet {
 			if s.phase == "saving" {
 				return nil
 			}
-			if time.Since(s.last) > idle {
+			if time.Since(s.last) > idle && !(h.durable() && !j.incoming && s.phase == "waiting") {
 				h.stop(l, "Timed out")
 			} else if s.phase == "sending" && l.control == nil {
 				end := min(s.offset+Chunk, len(j.data))
@@ -261,6 +324,9 @@ func (l *Link) Receive(p *Packet) {
 			}
 			return
 		}
+		if h.replay(l, p) {
+			return
+		}
 		h.serial++
 		h.active = &job{offer: *p, incoming: true, peers: map[*Link]*stream{l: {last: time.Now()}}}
 		return
@@ -277,9 +343,13 @@ func (l *Link) Receive(p *Packet) {
 		l.control = nil
 		h.finish(l, "Declined or cancelled", false)
 	case p.Op == "accept" && s.phase == "waiting" && l.control == nil:
+		if !h.load(j) {
+			h.stop(l, "Cannot open encrypted snapshot")
+			return
+		}
 		s.phase = "sending"
 		s.last = time.Now()
-	case p.Op == "done" && s.phase == "ack":
+	case p.Op == "done" && (s.phase == "ack" || h.durable() && s.phase == "waiting"):
 		h.finish(l, "Complete", true)
 	case p.Op == "data" && s.phase == "receiving" && l.control == nil:
 		if p.Offset != s.offset || len(p.Data) != min(Chunk, j.offer.Size-s.offset) {
@@ -295,12 +365,16 @@ func (l *Link) Receive(p *Packet) {
 		// All chunks are now in hand. Commit locally without holding the hub
 		// lock. This link is the only packet reader and owns finalization.
 		s.phase = "saving"
+		scope := h.scope
 		h.mu.Unlock()
 		valid := fmt.Sprintf("%x", sha256.Sum256(j.data)) == j.offer.Digest
-		var path string
-		var e error
+		var number int
+		var e, pictureErr error
 		if valid {
-			path, e = save(h.dir, j.offer.Name, j.data)
+			_, pictureErr = decodePicture(j.offer.Name, j.data)
+		}
+		if valid && pictureErr == nil {
+			number, e = h.storeFile(scope, l.peer, j.offer, false, j.data)
 		}
 		h.mu.Lock()
 		if h.active != j || j.peers[l] != s {
@@ -311,13 +385,22 @@ func (l *Link) Receive(p *Packet) {
 			return
 		}
 
+		if pictureErr != nil {
+			h.stop(l, pictureErr.Error())
+			return
+		}
 		if e != nil {
 			h.stop(l, "Could not save file")
 			return
 		}
-		h.saved = path
+		h.saved = fmt.Sprintf("Encrypted #%d", number)
+		if h.vault == nil {
+			h.temporary = j.data
+			h.tempName = j.offer.Name
+			h.saved = "Temporary #1"
+		}
 		l.control = &Packet{ID: p.ID, Op: "done"}
-		h.finish(l, "Saved: "+displayPath(path)+"   /view for images", true)
+		h.finish(l, "Saved: "+h.saved+"   /files   /view", true)
 	default:
 		h.stop(l, "Invalid file packet")
 	}
@@ -327,4 +410,16 @@ func (l *Link) Receiving() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.active != nil && h.active.incoming && h.active.confirmed && h.active.peers[l] != nil
+}
+func (h *Hub) Incoming() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.active != nil && h.active.incoming && !h.active.confirmed
+}
+
+func (l *Link) Pending() bool {
+	h := l.h
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.active != nil && h.active.incoming && !h.active.confirmed && h.active.peers[l] != nil
 }

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -41,39 +42,37 @@ type roomMeta struct {
 	Color    int
 }
 type Post struct {
-	Group, Author, Text string
-	Version, Seq        uint64
-	Color               int
-	Signature           []byte
+	Number, Read, Delivered, Recipients int   `json:"-"`
+	At                                  int64 `json:"-"`
+	Group, Author, Text                 string
+	Version, Seq                        uint64
+	Color                               int
+	Signature                           []byte
 }
-type postID struct {
-	Author string
-	Seq    uint64
-} // scoped to one group
-
 type Room struct {
-	Files     *transfer.Hub
-	mu        sync.Mutex
-	store     *history.Store
-	meta      roomMeta
-	self      string
-	key       crypto.PrivKey
-	posts     []Post
-	seen      map[postID]int
-	seq       uint64
-	adapter   network.Adapter
-	transport *network.Transport
-	radar     *network.Radar
-	listener  net.Listener
-	peers     map[string]net.Conn
-	colors    map[string]int
-	dialing   map[string]bool
-	slots     chan struct{}
-	done      chan struct{}
-	wg        sync.WaitGroup
-	permit    string
-	until     time.Time
-	problem   string
+	Files       *transfer.Hub
+	mu          sync.Mutex
+	store       *history.Store
+	meta        roomMeta
+	self        string
+	key         crypto.PrivKey
+	window      []Post
+	windowStart int
+	damaged     bool
+	seq         uint64
+	adapter     network.Adapter
+	transport   *network.Transport
+	radar       *network.Radar
+	listener    net.Listener
+	peers       map[string]net.Conn
+	colors      map[string]int
+	dialing     map[string]bool
+	slots       chan struct{}
+	done        chan struct{}
+	wg          sync.WaitGroup
+	permit      string
+	until       time.Time
+	problem     string
 }
 
 func encoded(v any) []byte {
@@ -95,11 +94,17 @@ func validID(id string) bool {
 	return e == nil
 }
 func verifyRoom(id string, data, sig []byte) bool {
-	if !validID(id) {
+	if len(id) != 52 {
 		return false
 	}
-	p, _ := peer.Decode(id)
-	pub, _ := p.ExtractPublicKey()
+	p, err := peer.Decode(id)
+	if err != nil || p.String() != id {
+		return false
+	}
+	pub, err := p.ExtractPublicKey()
+	if err != nil {
+		return false
+	}
 	ok, e := pub.Verify(data, sig)
 	return e == nil && ok
 }
@@ -136,7 +141,7 @@ func HasRoom(dir string) bool {
 // An encrypted group identity never imports or replaces the legacy device.key.
 func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 	path := filepath.Join(dir, "room.db")
-	r := &Room{Files: transfer.New(dir), seen: make(map[postID]int), peers: make(map[string]net.Conn), colors: make(map[string]int), dialing: make(map[string]bool), slots: make(chan struct{}, 16), done: make(chan struct{})}
+	r := &Room{peers: make(map[string]net.Conn), colors: make(map[string]int), dialing: make(map[string]bool), slots: make(chan struct{}, 16), done: make(chan struct{})}
 	var e error
 	if create {
 		if e = os.MkdirAll(dir, 0700); e != nil {
@@ -159,14 +164,7 @@ func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 		r.store, e = history.Create(path, pass, buf)
 	} else {
 		var buf []byte
-		r.store, buf, e = history.Unlock(path, pass, func(b []byte) error {
-			var p Post
-			if json.Unmarshal(b, &p) != nil {
-				return denied
-			}
-			r.posts = append(r.posts, p)
-			return nil
-		})
+		r.store, buf, e = history.Unlock(path, pass, nil)
 		defer clear(buf)
 		if e == nil && json.Unmarshal(buf, &r.meta) != nil {
 			r.store.Close()
@@ -195,16 +193,14 @@ func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 	if r.meta.Color < 1 || r.meta.Color > 10 || l.Group != "" && (!l.valid() || !l.allows(r.self, l.Version)) {
 		return nil, history.ErrLocked
 	}
-	for i, p := range r.posts {
-		k := postID{p.Author, p.Seq}
-		if _, dup := r.seen[k]; dup || p.Group != l.Group || !l.allows(r.self, p.Version) || !p.valid() {
-			return nil, history.ErrLocked
-		}
-		r.seen[k] = i
-		if p.Author == r.self {
-			r.seq = max(r.seq, p.Seq)
-		}
+	if e = r.store.Index(func(raw []byte) (history.Entry, error) {
+		p, e := r.decode(raw)
+		return history.Entry{Author: p.Author, Seq: p.Seq, Self: p.Author == r.self}, e
+	}); e != nil {
+		return nil, e
 	}
+	r.Files = transfer.Archived(dir, r.store, true)
+	r.seq = r.store.LocalSeq()
 	if color >= 1 && color <= 10 && color != r.meta.Color {
 		r.meta.Color = color
 		if e = r.save(l); e != nil {
@@ -219,6 +215,9 @@ func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 	return r, nil
 }
 func (r *Room) save(l roster) error {
+	if r.damaged {
+		return history.ErrLocked
+	}
 	meta := r.meta
 	meta.List = l
 	meta.Received = maps.Clone(meta.Received)
@@ -284,36 +283,78 @@ func (r *Room) record(p Post) error {
 	if p.Group != l.Group || !l.allows(p.Author, p.Version) || !l.allows(r.self, p.Version) {
 		return denied
 	}
-	k := postID{p.Author, p.Seq}
-	if idx, ok := r.seen[k]; ok {
-		if string(encoded(r.posts[idx])) != string(encoded(p)) {
-			return denied
-		}
-		return nil
+	if r.damaged {
+		return history.ErrLocked
 	}
 	if !p.valid() {
 		return denied
 	}
-	if e := r.store.Append(encoded(p)); e != nil {
-		r.problem = "Save failed. Check disk space and the history limit."
+	idx, found, e := r.store.Lookup(p.Author, p.Seq)
+	if e != nil {
+		return r.corrupt()
+	}
+	if found {
+		prior, e := r.read(idx)
+		if e != nil {
+			return r.corrupt()
+		}
+		if !bytes.Equal(encoded(prior), encoded(p)) {
+			return denied
+		}
+		return nil
+	}
+	if e = r.store.AppendBatch([]history.Entry{{Author: p.Author, Seq: p.Seq, Self: p.Author == r.self, Data: encoded(p), OnAppend: func(tx *history.Tx) error { return r.track(tx, p) }}}); e != nil {
+		if errors.Is(e, history.ErrLocked) {
+			return r.corrupt()
+		}
+		r.problem = "Cannot save history. Check free disk space and permissions."
 		return e
 	}
-	r.seen[k] = len(r.posts)
-	r.posts = append(r.posts, p)
+	r.seq = r.store.LocalSeq()
 	return nil
+}
+func (r *Room) corrupt() error {
+	r.damaged = true
+	r.problem = "Damaged history. Sync and writes stopped. Lock and check your backup."
+	r.window = nil
+	for _, c := range r.peers {
+		c.Close()
+	}
+	return history.ErrLocked
+}
+func (r *Room) decode(raw []byte) (Post, error) {
+	var p Post
+	list := r.meta.List
+	if json.Unmarshal(raw, &p) != nil || p.Group != list.Group || !list.allows(r.self, p.Version) || !p.valid() {
+		return Post{}, history.ErrLocked
+	}
+	return p, nil
+}
+func (r *Room) read(i int) (Post, error) {
+	var p Post
+	e := r.store.Range(i, i+1, func(pos int, b []byte) error {
+		var e error
+		p, e = r.decode(b)
+		if e != nil {
+			return e
+		}
+		return r.store.Check(pos, p.Author, p.Seq)
+	})
+	return p, e
 }
 func (r *Room) Send(text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := r.meta.List
+	if !textsafe.Printable(text, network.MaxText-len(stampLayout)) {
+		return denied
+	}
+	text = time.Now().UTC().Format(stampLayout) + text
 	p := Post{Group: l.Group, Version: l.Version, Author: r.self, Seq: r.seq + 1, Text: text, Color: r.meta.Color}
 	var e error
 	p.Signature, e = r.key.Sign(p.bytes())
 	if e != nil {
 		return e
 	}
-	if e = r.record(p); e == nil {
-		r.seq = p.Seq
-	}
-	return e
+	return r.record(p)
 }

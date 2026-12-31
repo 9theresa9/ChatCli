@@ -2,6 +2,7 @@ package ui
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"github.com/9theresa9/ChatCli/internal/chat"
 
 	"github.com/9theresa9/ChatCli/internal/network"
 
@@ -10,6 +11,7 @@ import (
 )
 
 type launch struct {
+	background           *chat.Client
 	editor               model
 	prompt               bool
 	mode                 int
@@ -25,8 +27,16 @@ type launch struct {
 	digits, notice       string
 }
 
-func (l *launch) Init() tea.Cmd { return nil }
+func (l *launch) Init() tea.Cmd {
+	if l.background != nil {
+		return pulse()
+	}
+	return nil
+}
 func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(refresh); ok {
+		return l, l.Init()
+	}
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
 		l.width, l.height = size.Width, size.Height
 		return l, nil
@@ -154,6 +164,14 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 		return l, nil
 	}
 	switch name {
+	case "/chats", "/contacts":
+		l.choice = 5
+	case "/lock":
+		if l.background != nil {
+			l.background.Close()
+			l.background = nil
+		}
+		l.notice = "Private history locked."
 	case "/name":
 		l.renaming = true
 	case "/wifi", "1":
@@ -182,4 +200,54 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 		return l, tea.Quit
 	}
 	return l, nil
+}
+
+// Keep the terminal reader alive across home/room transitions. The launcher
+// owns the child lifetime, including exits triggered by the terminal.
+type launcher struct {
+	*launch
+	child *roomUI
+}
+
+func (a *launcher) closeRoom() error {
+	if a.child == nil {
+		return nil
+	}
+	u := a.child
+	a.child = nil
+	return u.close()
+}
+func (a *launcher) View() tea.View {
+	if a.child != nil {
+		if a.background != nil && a.child.page == talking {
+			a.child.inbox = inboxStatus(a.background)
+		}
+		return a.child.View()
+	}
+	return a.launch.View()
+}
+func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if a.child != nil {
+		if sz, ok := msg.(tea.WindowSizeMsg); ok {
+			a.width = sz.Width
+			a.height = sz.Height
+		}
+		_, cmd := a.child.Update(msg)
+		if a.child.back {
+			if a.closeRoom() != nil {
+				a.notice = "Could not close room. Check your disk."
+				a.prompt = true
+			}
+			return a, a.Init()
+		}
+		return a, cmd
+	}
+	_, cmd := a.launch.Update(msg)
+	if a.choice != 4 {
+		return a, cmd
+	}
+	a.choice = 0
+	a.prompt = false
+	a.child = &roomUI{dir: a.dir, fresh: !chat.HasRoom(a.dir), editor: model{console: &console{name: a.companion, plain: a.plain}, width: max(1, a.width), height: max(1, a.height)}}
+	return a, a.child.Init()
 }

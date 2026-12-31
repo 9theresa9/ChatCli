@@ -1,5 +1,5 @@
-// Package history stores opaque, authenticated records. Only the room owner
-// of a Store calls its methods, serially, after the user unlocks it.
+// Package history stores opaque, authenticated records. The room serializes index
+// access. Independent catalog transactions use bbolt View and Update.
 package history
 
 import (
@@ -18,7 +18,6 @@ import (
 )
 
 const bucket = "ChatCli/room/v1"
-const MaxRecords = 50000
 
 var ErrLocked = errors.New("Wrong passphrase or damaged history")
 
@@ -26,6 +25,8 @@ type Store struct {
 	db    *bolt.DB
 	key   []byte
 	count uint64
+	dir   directory
+	cache pages
 }
 
 func seal(key []byte, name string, data []byte) []byte {
@@ -132,11 +133,15 @@ func Unlock(path string, pass []byte, visit func([]byte) error) (*Store, []byte,
 			return err
 		}
 		c, err := open(s.key, "count", b.Get([]byte("count")))
-		if err != nil || len(c) != 8 {
-			return ErrLocked
+		if err != nil {
+			return err
+		}
+		defer clear(c)
+		if len(c) != 8 {
+			return s.loadDirectory(c)
 		}
 		s.count = binary.BigEndian.Uint64(c)
-		if s.count > MaxRecords || b.Stats().KeyN != int(s.count)+3 {
+		if b.Stats().KeyN != int(s.count)+3 {
 			return ErrLocked
 		}
 		for i := uint64(1); i <= s.count; i++ {
@@ -168,8 +173,8 @@ func (s *Store) SaveMeta(meta []byte) error {
 	})
 }
 func (s *Store) Append(data []byte) error {
-	if s.count >= MaxRecords {
-		return errors.New("Room history is full")
+	if s.dir.Format != 0 {
+		return ErrLocked
 	}
 	i := s.count + 1
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -185,4 +190,4 @@ func (s *Store) Append(data []byte) error {
 	}
 	return err
 }
-func (s *Store) Close() error { clear(s.key); return s.db.Close() }
+func (s *Store) Close() error { clear(s.key); s.cache = nil; s.dir = directory{}; return s.db.Close() }
