@@ -10,17 +10,17 @@ import (
 type actionItem struct{ name, description string }
 
 var homeActions = []actionItem{
-	{"/wifi", "同一 Wi-Fi 私聊"}, {"/room", "创建或打开长期群聊"}, {"/local", "本机模拟"}, {"/advanced", "高级模式"}, {"/avatar", "选择玩偶"}, {"/help", "使用帮助"}, {"/quit", "退出 ChatCli"},
+	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Create or open a room"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"},
 }
-var chatActions = []actionItem{{"/home", "返回首页"}, {"/help", "使用帮助"}, {"/quit", "退出 ChatCli"}}
+var chatActions = []actionItem{{"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
 var advancedActions = append([]actionItem{
-	{"/status", "查看连接"}, {"/friends", "好友列表"}, {"/addr", "本机地址"}, {"/color", "选择颜色"}, {"/lan", "选择网卡"}, {"/local", "切回本机监听"}, {"/connect", "连接地址"}, {"/disconnect", "断开连接"}, {"/trust", "核验后添加好友"}, {"/forget", "移除好友"},
+	{"/status", "Connection status"}, {"/friends", "List friends"}, {"/addr", "Show address"}, {"/color", "Change color"}, {"/lan", "Choose adapter"}, {"/local", "Listen locally"}, {"/connect", "Connect to address"}, {"/disconnect", "Disconnect"}, {"/trust", "Trust a verified peer"}, {"/forget", "Remove friend"},
 }, chatActions...)
 
 func (u *roomUI) actions() []actionItem {
-	items := []actionItem{{"/members", "查看群成员"}, {"/history", "上翻聊天记录"}, {"/latest", "回到最新消息"}}
+	items := []actionItem{{"/members", "List members"}, {"/history", "Scroll back"}, {"/latest", "Jump to latest"}}
 	if u.started && u.snapshot.Self == u.snapshot.Owner {
-		items = append(items, actionItem{"/invite", "邀请新成员"})
+		items = append(items, actionItem{"/invite", "Invite someone"})
 	}
 	return append(items, chatActions...)
 }
@@ -114,10 +114,10 @@ func (m *model) commandView(title string, rows []string, items []actionItem, sta
 	lines := strings.Split(v.Content, "\n")
 	y := len(lines) - 1
 	if len(m.input) == 0 && !m.overflow && w >= 22 {
-		lines[y] += paint(m.plain, muted, "输入 / 查看命令")
+		lines[y] += paint(m.plain, muted, "Type / for commands")
 	}
 	if matches, open := m.matches(items); open {
-		status = "↑↓ 选择   Tab 补全   Enter 执行   Esc 收起"
+		status = "↑↓ Select   Tab Complete   Enter Run   Esc Close"
 		if w < 48 {
 			status = "↑↓  Tab  Enter  Esc"
 		}
@@ -128,11 +128,11 @@ func (m *model) commandView(title string, rows []string, items []actionItem, sta
 		hi := min(m.highlight, len(matches)-1)
 		start := max(0, hi-limit+1)
 		if len(matches) == 0 && y > 1 {
-			hint := "  未知命令 · Esc 收起"
+			hint := "  Unknown command · Esc Close"
 			fields := strings.Fields(string(m.input))
 			for _, item := range items {
 				if item.name == fields[0] {
-					hint = "  " + item.description + " · 回车执行"
+					hint = "  " + item.description + " · Enter to run"
 					break
 				}
 			}

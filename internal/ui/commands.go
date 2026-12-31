@@ -179,11 +179,5 @@ func (u *console) welcome() string {
 	if !u.LAN() {
 		hint = choices() + "\n"
 	}
-	if !u.plain {
-		if !u.LAN() {
-			hint = "仅本机模拟。两台电脑请各自输入 /lan 加本机 Wi-Fi 私网地址。\n" + hint
-		}
-		return u.command("/status") + "\n" + hint + "双方当面核对完整 ID 后各自添加信任，仅一人发起连接。\n" + pairing
-	}
 	return u.command("/status") + "\n" + hint + pairing
 }

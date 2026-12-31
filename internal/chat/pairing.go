@@ -20,7 +20,7 @@ func Fingerprint(id string) string {
 }
 
 func Nickname(id string) string {
-	names := []string{"小橙", "小鹿", "小熊", "小鲸", "小兔", "小猫", "小鱼", "小鸟", "小羊", "小狐"}
+	names := []string{"Pip", "Fawn", "Bear", "Whale", "Bunny", "Kit", "Fin", "Wren", "Lamb", "Fox"}
 	return names[int(id[len(id)-1])%len(names)] + "-" + id[len(id)-4:]
 }
 

@@ -51,13 +51,13 @@ func Open(cfg Config) (*Client, error) {
 
 	if cfg.Color != 0 && !n.SetColor(cfg.Color) {
 		ln.Close()
-		return nil, fmt.Errorf("无法保存玩偶选择")
+		return nil, fmt.Errorf("Could not save your avatar")
 	}
 	if guided {
 		r, e := network.Discover(cfg.Adapter, b.Self.String(), ln.Addr().(*net.TCPAddr).Port, b.Snapshot().Color)
 		if e != nil {
 			ln.Close()
-			return nil, fmt.Errorf("无法启动附近发现，请检查网卡和端口，或选择高级模式。%w", e)
+			return nil, fmt.Errorf("Discovery failed. Check your adapter and ports or use /advanced. %w", e)
 		}
 		n.radar = r
 	}

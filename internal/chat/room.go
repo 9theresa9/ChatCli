@@ -21,7 +21,7 @@ import (
 
 const RoomLimit = 10
 
-var denied = errors.New("群授权无效或已过期")
+var denied = errors.New("Room permission denied or expired")
 
 type member struct {
 	Since uint64
@@ -293,7 +293,7 @@ func (r *Room) record(p Post) error {
 		return denied
 	}
 	if e := r.store.Append(encoded(p)); e != nil {
-		r.problem = "写入失败，请检查磁盘和记录上限"
+		r.problem = "Save failed. Check disk space and the history limit."
 		return e
 	}
 	r.seen[k] = len(r.posts)

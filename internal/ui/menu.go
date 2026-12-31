@@ -11,6 +11,8 @@ import (
 
 type launch struct {
 	editor                model
+	dir, companion        string
+	renaming              bool
 	help                  bool
 	back, plain, picking  bool
 	width, height, avatar int
@@ -37,6 +39,10 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if k.String() == "ctrl+c" || k.String() == "ctrl+d" {
 		return l, tea.Quit
+	}
+	if l.renaming {
+		l.nameKey(k)
+		return l, nil
 	}
 	if home {
 		m := &l.editor
@@ -98,17 +104,17 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		l.notice = ""
 		if l.picking {
 			if i < 1 || i > 10 {
-				l.notice = "请输入 1 到 10"
+				l.notice = "Enter a number from 1 to 10"
 				return l, nil
 			}
 			l.avatar = i
 			l.picking = false
-			l.notice = "已选择。进入群聊、Wi-Fi 或高级模式时保存。"
+			l.notice = "Avatar selected. Open a room, Wi-Fi chat or advanced mode to save."
 			return l, nil
 		}
 		if l.options != nil {
 			if i < 1 || i > len(l.options) {
-				l.notice = "请选择列表中的网卡编号"
+				l.notice = "Enter an adapter number"
 				return l, nil
 			}
 			l.choice = 1
@@ -122,12 +128,18 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	l.notice = ""
 	l.help = false
+	if value, ok := strings.CutPrefix(name, "/name "); ok {
+		l.rename(value)
+		return l, nil
+	}
 	switch name {
+	case "/name":
+		l.renaming = true
 	case "/wifi", "1":
 		items, err := network.Adapters(true)
 		l.options = append([]network.Adapter{}, items...)
 		if err != nil {
-			l.notice = "系统未能列出全部网卡，请检查网络设置。"
+			l.notice = "Some adapters could not be listed. Check network settings."
 		}
 	case "/local", "2":
 		l.choice = 2
@@ -142,7 +154,7 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	case "/quit", "/exit":
 		return l, tea.Quit
 	default:
-		l.notice = "请输入 / 选择命令"
+		l.notice = "Type / to choose a command"
 	}
 	if l.choice != 0 {
 		return l, tea.Quit

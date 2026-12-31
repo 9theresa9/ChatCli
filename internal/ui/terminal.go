@@ -30,7 +30,7 @@ func Run(o Options) error {
 	avatar := 0
 	notice := ""
 	for {
-		l := &launch{notice: notice, plain: o.Plain, avatar: avatar}
+		l := &launch{dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, avatar: avatar}
 		notice = ""
 		if _, err := tea.NewProgram(l, colors(o.Plain)).Run(); err != nil {
 			return err
@@ -209,13 +209,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if m.easy == nil {
 						m.add(help)
 					} else {
-						m.add("  /home 返回首页    /quit 退出    // 发送斜线")
+						m.add("  /home Go home    /quit Quit    // Send a slash")
 					}
 				default:
 					if m.easy == nil {
 						m.add(m.command(name))
 					} else {
-						m.add("  未知命令，输入 / 查看命令")
+						m.add("  Unknown command. Type / for commands.")
 					}
 				}
 				return m, nil
@@ -241,13 +241,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				switch m.Send(line) {
 				case "":
-					m.add("  " + m.doll(m.Snapshot().Color) + " 我 > " + line)
+					m.add("  " + m.doll(m.Snapshot().Color) + " Me > " + line)
 				case "Queue full":
-					m.add("消息队列已满，请稍后重试。")
+					m.add("Send queue full. Try again shortly.")
 				case "Invalid text":
-					m.add("请发送不超过 4096 字节的可显示文字。")
+					m.add("Use printable text up to 4096 bytes.")
 				default:
-					m.add("连接已断开，请返回首页。")
+					m.add("Disconnected. Return home.")
 				}
 			} else {
 				m.add(m.command(line))
@@ -269,14 +269,14 @@ func (m *model) View() tea.View {
 	}
 	title := "ChatCli  " + m.doll(m.Snapshot().Color) + "  " + state + "  |  " + m.mode() + "  /help"
 	if m.easy != nil {
-		title = "  " + m.doll(m.easy.selected.Color) + "  " + chat.Nickname(m.easy.selected.ID) + "    " + paint(m.plain, sky, "已连接")
+		title = "  " + m.doll(m.easy.selected.Color) + "  " + chat.Nickname(m.easy.selected.ID) + "    " + paint(m.plain, sky, "Connected")
 		if m.width >= 52 {
-			title += "    " + paint(m.plain, muted, "Esc 返回首页")
+			title += "    " + paint(m.plain, muted, "Esc Home")
 		}
 	}
 	width := max(1, m.width-1)
 	rows := strings.Split(ansi.Hardwrap(strings.Join(m.history, "\n"), width, true), "\n")
-	return m.commandView(title, rows, m.actions(), "回车发送   // 发送斜线")
+	return m.commandView(title, rows, m.actions(), "Enter to send   // Send a slash")
 }
 func (m *model) insert(text string) {
 	if !textsafe.Printable(text, network.MaxText) || len(string(m.input))+len(text) > network.MaxText {

@@ -71,39 +71,41 @@ func (l *launch) View() tea.View {
 		}
 	}
 	tint := func(c int, s string) string { return paint(l.plain, c, s) }
-	prompt := "选择 > "
+	prompt := "Choose > "
 	switch {
 	case l.options != nil:
-		put(0, "  "+tint(sky, "选择 Wi-Fi 网卡")+"    Esc 返回")
-		put(1, "  局域网将可见设备 ID、颜色和端口。")
-		put(2, "  确认网卡名称，避免误选 VPN。")
+		put(0, "  "+tint(sky, "Choose Wi-Fi adapter")+"    Esc Back")
+		put(1, "  Your device ID, color and port will be visible on the LAN.")
+		put(2, "  Check the adapter name to avoid selecting a VPN.")
 		for i, a := range l.options {
 			name := a.Interface.Name
 			if !textsafe.Printable(name, 80) {
-				name = fmt.Sprintf("网卡 #%d", a.Interface.Index)
+				name = fmt.Sprintf("Adapter #%d", a.Interface.Index)
 			}
 			put(4+i, fmt.Sprintf("  %s   %s   %s", tint(sky, strconv.Itoa(i+1)), a.IP, name))
 		}
 		if len(l.options) == 0 {
-			put(4, "  没有可用网卡，请检查 Wi-Fi。")
+			put(4, "  No adapters found. Check Wi-Fi.")
 		}
 	case l.picking:
-		put(0, "  "+tint(sky, "选一个伙伴")+"    Esc 返回")
+		put(0, "  "+tint(sky, "Choose an avatar")+"    Esc Back")
 		for i := 1; i <= 10; i++ {
 			row := 2 + (i-1)%5
 			col := fmt.Sprintf("  %2d  %s    ", i, mini(l.plain, i))
-			if row < h-3 {
+			if row < h-2 {
 				put(row, lines[row]+col)
 			}
 		}
-		put(h-4, "  输入 1 到 10，按回车确认")
+		if h >= 11 {
+			put(h-4, "  Choose 1-10 and press Enter")
+		}
 	default:
 		return l.welcome(w, h, idx)
 	}
 	if l.notice != "" {
 		put(h-3, "  "+l.notice)
 	} else if l.plain && h >= 17 && w >= 50 {
-		put(h-3, "  无色模式    可用 -color always 开启颜色")
+		put(h-3, "  Plain mode   Use -color always for color")
 	}
 	if h > 1 {
 		lines[h-2] = rule(l.plain, w)
@@ -112,19 +114,34 @@ func (l *launch) View() tea.View {
 	return screen(bounded(lines, w), true)
 }
 
-var companionNames = []string{"小澜", "小莓", "青芽", "星芒", "小堇", "橘子", "蓝鲸", "桃子", "青柠", "暮云"}
+var companionNames = []string{"Ripple", "Berry", "Sprout", "Spark", "Violet", "Mango", "Blue", "Peach", "Lime", "Dusk"}
 
 func (l *launch) welcome(w, h, i int) tea.View {
 	m := l.editor
 	m.console = &console{plain: l.plain}
 	m.width, m.height = w, h
 	tint := func(c int, s string) string { return paint(l.plain, c, s) }
-	name := tint(inks[i-1], companionNames[i-1])
+	if l.renaming {
+		rows := []string{"  Use 1-24 characters.", "  Stored locally. Never sent.", "  Enter Save   Esc Cancel"}
+		if l.notice != "" {
+			rows = append(rows, "  "+l.notice)
+		}
+		return compose(&m, "  Rename your companion", rows, "  Name > ")
+	}
+	display := l.companion
+	if display == "" {
+		display = companionNames[i-1]
+	}
+	name := tint(inks[i-1], ansi.Truncate(display, max(2, w-19), "..."))
 	title := tint(sky, "ChatCli")
-	status := "未连接"
-	head := "  " + mini(l.plain, i) + "  " + title + "  " + name + "  " + tint(muted, status)
+	status := "Offline"
+	head := "  " + mini(l.plain, i) + "  " + title + "  " + name
+	if ansi.StringWidth(head)+len(status)+2 < w {
+		head += "  " + tint(muted, status)
+	}
 	var rows []string
 	if w >= 39 && h >= 14 {
+		name = tint(inks[i-1], ansi.Truncate(display, w-29, "..."))
 		head = ""
 		logo := mascot(l.plain, i)
 		for n, part := range logo {
@@ -135,23 +152,23 @@ func (l *launch) welcome(w, h, i int) tea.View {
 			case 2:
 				line += "    " + name + "   " + tint(muted, status)
 			case 3:
-				line += "    " + tint(muted, "同一 Wi-Fi 聊天")
+				line += "    " + tint(muted, "Chat over Wi-Fi")
 			}
 			rows = append(rows, line)
 		}
 	}
 	if l.help {
-		rows = append(rows, "", "  /wifi 私聊    /room 群聊", "  /local 本机试聊    /avatar 换玩偶", "  /advanced 高级模式    /quit 退出")
+		rows = append(rows, "", "  /wifi Private chat    /room Rooms", "  /local Local test     /avatar Change avatar", "  /name Rename your companion", "  /advanced Tools       /quit Quit")
 	}
 	if l.notice != "" {
 		rows = append(rows, "", "  "+l.notice)
 	}
-	footer := "本机待命"
+	footer := "Ready"
 	if l.plain {
-		footer += "   无色模式"
+		footer += "   Plain mode"
 	}
 	if l.help {
-		footer = "Esc 返回"
+		footer = "Esc Back"
 	}
 	return m.commandView(head, rows, homeActions, footer)
 }

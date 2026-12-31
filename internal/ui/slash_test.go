@@ -12,7 +12,7 @@ func TestSlashHome(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {32, 10}, {24, 8}} {
 		l := &launch{width: size[0], height: size[1]}
 		v := l.View()
-		if strings.Contains(v.Content, "本机模拟") || !strings.Contains(v.Content, "输入 / 查看命令") || v.Cursor.Y != l.height-3 {
+		if strings.Contains(v.Content, "Local test") || !strings.Contains(v.Content, "Type / for commands") || v.Cursor.Y != l.height-3 {
 			t.Fatal("home")
 		}
 		l.Update(tea.KeyPressMsg{Text: "/"})

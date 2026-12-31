@@ -156,7 +156,7 @@ func discover(a Adapter, self string, port, color int, group bool) (*Radar, erro
 			}
 		}
 		if r.rx == nil {
-			return nil, fmt.Errorf("本机群聊端口已满")
+			return nil, fmt.Errorf("No local room ports available")
 		}
 	} else if a.prefix == nil {
 		for i := 0; i < 2; i++ {
@@ -170,7 +170,7 @@ func discover(a Adapter, self string, port, color int, group bool) (*Radar, erro
 			}
 		}
 		if r.rx == nil {
-			return nil, fmt.Errorf("本机模拟只需两个窗口，请关闭多余的模拟窗口")
+			return nil, fmt.Errorf("Local chat needs two windows. Close any extra sessions.")
 		}
 	} else {
 		r.dst = &net.UDPAddr{IP: net.IPv4(239, 255, 73, 21), Port: discoveryPort}

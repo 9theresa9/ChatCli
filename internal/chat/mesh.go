@@ -47,7 +47,7 @@ func (r *Room) View(end int) RoomView {
 	if r.radar != nil {
 		items, failed := r.radar.List(time.Now())
 		if failed {
-			v.Problem = "发现中断，请重新进入"
+			v.Problem = "Discovery stopped. Reopen the room."
 		}
 		for _, d := range items {
 			if !l.allows(d.ID, l.Version) {
@@ -219,7 +219,7 @@ func (r *Room) offer(id string, first bool, g greeting) (roster, bool) {
 			l.Members = maps.Clone(l.Members)
 			l.Members[id] = member{l.Version + 1, g.Color}
 			if r.sign(l) != nil {
-				r.problem = "授权保存失败"
+				r.problem = "Could not save approval"
 				return roster{}, false
 			}
 			r.permit = ""
@@ -255,7 +255,7 @@ func (r *Room) attach(id string, c net.Conn, remote roster, joiner bool, color i
 		}
 		if remote.Version > l.Version {
 			if r.save(remote) != nil {
-				r.problem = "无法保存成员名单"
+				r.problem = "Could not save members"
 				return roster{}, false
 			}
 			r.permit = ""
@@ -399,7 +399,7 @@ func (r *Room) ingest(c net.Conn, id string, v uint64, p roomPage) bool {
 		}
 		r.meta.Received[id] = p.Next
 		if r.save(l) != nil {
-			r.problem = "同步进度保存失败"
+			r.problem = "Could not save sync progress"
 			return false
 		}
 	}
@@ -417,6 +417,6 @@ func (r *Room) learn(id string, next roster) {
 		return
 	}
 	if r.save(next) != nil {
-		r.problem = "成员更新失败"
+		r.problem = "Could not update members"
 	}
 }

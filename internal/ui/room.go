@@ -80,7 +80,7 @@ func (u *roomUI) refresh() {
 		}
 		if s.Pending == "" {
 			u.page = pick
-			u.note = "已超时，请双方重新核对"
+			u.note = "Timed out. Verify again on both devices."
 		}
 	}
 }
@@ -115,14 +115,14 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "/quit", "/exit":
 					return u, tea.Quit
 				case "/help":
-					u.note = "输入 / 选命令，// 发送斜线，Esc 锁定"
+					u.note = "/ Commands   // Send a slash   Esc Lock"
 				case "/members":
 					u.page = members
 				case "/invite":
 					if u.started && u.snapshot.Self == u.snapshot.Owner {
 						u.page = pick
 					} else {
-						u.note = "仅联网群主可以邀请"
+						u.note = "Only the online owner can invite people"
 					}
 				case "/history":
 					u.scroll(true)
@@ -130,7 +130,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					u.end = 0
 					u.refresh()
 				default:
-					u.note = "未知命令，输入 / 查看命令"
+					u.note = "Unknown command. Type / for commands."
 				}
 				return u, nil
 			}
@@ -180,13 +180,13 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if strings.EqualFold(v.Text, "y") && m.width >= 42 && m.height >= 16 {
 				if u.page == removing {
 					if u.room.Remove(u.target) != nil {
-						u.note = "移除失败"
+						u.note = "Could not remove member"
 					}
 					u.page = members
 				} else if u.room.Confirm(u.target) {
 					u.page = waitingRoom
 				} else {
-					u.note = "成员已满或授权失效"
+					u.note = "Room full or approval expired"
 					u.page = pick
 				}
 				u.refresh()
@@ -200,7 +200,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch v.Code {
 			case tea.KeyF2, tea.KeyF3:
 				if len(m.input) > 0 {
-					u.note = "请先发送或清空草稿"
+					u.note = "Send or clear your draft first"
 					return u, nil
 				}
 				if v.Code == tea.KeyF3 {
@@ -208,7 +208,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				} else if u.snapshot.Owner == u.snapshot.Self && u.started {
 					u.page = pick
 				} else {
-					u.note = "仅联网的群主可以邀请"
+					u.note = "Only the online owner can invite people"
 				}
 				return u, nil
 			case tea.KeyPgUp, tea.KeyPgDown:
@@ -219,7 +219,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.Code == tea.KeyEnter {
 			if m.overflow {
 				u.reset()
-				u.note = "输入太长或含控制字符，已清空"
+				u.note = "Input cleared. Too long or contains control characters."
 				return u, nil
 			}
 			u.note = ""
@@ -240,7 +240,7 @@ func (u *roomUI) unlock() {
 	pass := []byte(string(u.editor.input))
 	defer clear(pass)
 	if len(u.editor.input) < 8 || len(pass) > 512 {
-		u.note = "至少 8 个字符，最多 512 字节"
+		u.note = "Use at least 8 characters and at most 512 bytes"
 		return
 	}
 	if u.fresh && u.page == unlock {
@@ -254,13 +254,13 @@ func (u *roomUI) unlock() {
 		u.confirmation = nil
 		u.page = unlock
 		if !same {
-			u.note = "两次不一致，请重新设置"
+			u.note = "Passphrases differ. Try again."
 			return
 		}
 	}
 	r, e := chat.OpenRoom(u.dir, pass, u.fresh, u.color)
 	if e != nil {
-		u.note = "无法打开，请检查口令、记录和其他窗口"
+		u.note = "Cannot unlock. Check your passphrase, files and other sessions."
 		return
 	}
 	u.room = r
@@ -272,7 +272,7 @@ func (u *roomUI) unlock() {
 }
 func (u *roomUI) start(a network.Adapter) {
 	if u.room.Start(a) != nil {
-		u.note = "无法启动发现，请检查网卡和端口"
+		u.note = "Discovery failed. Check your adapter and ports."
 		return
 	}
 	u.started = true
@@ -296,7 +296,7 @@ func (u *roomUI) enter(line string) {
 		}
 	case naming:
 		if strings.TrimSpace(line) == "" || u.room.Create(line) != nil {
-			u.note = "群名需为 1–64 字节的可显示字符"
+			u.note = "Use a printable room name of 1 to 64 bytes"
 			return
 		}
 		u.page = connection
@@ -338,121 +338,121 @@ func (u *roomUI) enter(line string) {
 			return
 		}
 		if u.room.Send(unescape(line)) != nil {
-			u.note = "未保存，请检查长度或磁盘"
+			u.note = "Not saved. Check message length or disk space."
 		} else {
 			u.end = 0
 		}
 		return
 	}
-	u.note = "请选择有效编号"
+	u.note = "Enter a number from the list"
 }
 func (u *roomUI) View() tea.View {
 	m := u.editor
 	s := u.snapshot
 	plain := m.plain
-	title := "  " + paint(plain, sky, "ChatCli") + "    长期群聊"
+	title := "  " + paint(plain, sky, "ChatCli") + "    Room"
 	if s.Name != "" {
 		title += "    " + s.Name
 	}
-	prompt := "  选择 > "
+	prompt := "  Choose > "
 	var lines []string
 	var status string
 	add := func(v string) { lines = append(lines, "  "+v) }
 	switch u.page {
 	case unlock, repeatPass:
-		prompt = "  口令 > "
+		prompt = "  Passphrase > "
 		if u.fresh {
-			add("设置本机历史口令，至少 8 个字符。")
-			add("忘记无法恢复。请勿与群友共享。")
+			add("Set a local history passphrase of at least 8 characters.")
+			add("Keep it private. A lost passphrase cannot be recovered.")
 		} else {
-			add("输入本机历史口令，打开上次的群。")
+			add("Enter your local passphrase to reopen your room.")
 		}
 		if u.page == repeatPass {
-			add("再输入一次确认")
+			add("Repeat to confirm")
 		}
-		add("Esc 返回首页")
+		add("Esc Home")
 		m.input = []rune(strings.Repeat("*", len(m.input)))
 	case action:
-		add("1   创建群")
-		add("2   加入群")
-		add("每个数据目录保存一个长期群。")
+		add("1   Create a room")
+		add("2   Join a room")
+		add("One room per data folder.")
 	case naming:
-		prompt = "  群名 > "
-		add("取一个简短的群名，回车保存。")
+		prompt = "  Room name > "
+		add("Name your room and press Enter.")
 	case connection:
-		add("1   同一 Wi-Fi    选择网卡后上线")
-		add("2   本机群聊      各窗口使用不同 -dir")
+		add("1   Same Wi-Fi    Choose an adapter")
+		add("2   Local room    Use a separate -dir per window")
 		if s.Owner != "" {
-			add("3   离线打开      查看历史或写下消息")
+			add("3   Open offline  Read history or write messages")
 		}
 		add("")
-		add("Esc 锁定并返回首页")
+		add("Esc Lock and return home")
 	case adapter:
-		add("选择可信 Wi-Fi 网卡，将广播设备 ID、颜色和端口。")
+		add("Use trusted Wi-Fi. Your device ID, color and port will be visible.")
 		for i, a := range u.adapters {
 			name := a.Interface.Name
 			if !textsafe.Printable(name, 80) {
-				name = "网卡"
+				name = "Adapter"
 			}
 			add(fmt.Sprintf("%d   %s  %s", i+1, a.IP, name))
 		}
 		if len(u.adapters) == 0 {
-			add("未找到可用网卡，Esc 返回")
+			add("No adapters found. Esc Back")
 		}
 	case pick:
-		add("我是 " + chat.Nickname(s.Self))
+		add("You are " + chat.Nickname(s.Self))
 		if s.Owner == "" {
-			add("选择群主。请群主按 F2 选择你。")
+			add("Select the owner. Ask them to press F2 and select you.")
 		} else {
-			add("选择要邀请的人。请对方选择加入群。")
+			add("Select someone to invite. Ask them to join a room.")
 		}
 		if len(s.Nearby) == 0 {
-			add("正在寻找附近设备…")
+			add("Looking for nearby devices...")
 		}
 		for i, d := range s.Nearby {
 			add(fmt.Sprintf("%d   %s  %s", i+1, mini(plain, d.Color), chat.Nickname(d.ID)))
 		}
-		add("Esc 返回")
+		add("Esc Back")
 	case compare, removing:
 		if m.width < 42 || m.height < 16 {
-			return screen("请放大到至少 42 列、16 行再核对。Esc 返回", false)
+			return screen("Resize to at least 42 x 16 to verify. Esc Back", false)
 		}
-		add("我的指纹    " + chat.Nickname(s.Self))
+		add("Your fingerprint    " + chat.Nickname(s.Self))
 		add(chat.Fingerprint(s.Self))
 		add("")
-		add("对方指纹    " + chat.Nickname(u.target))
+		add("Their fingerprint    " + chat.Nickname(u.target))
 		add(chat.Fingerprint(u.target))
 		add("")
-		add("双方交叉核对完整指纹，一致才按 Y。")
-		prompt = "  Y 确认   N 取消"
+		add("Check both fingerprints before Y.")
+		prompt = "  Y Confirm   N Cancel"
 		if s.Owner == "" {
-			add("确认后由这位群主管理群成员。")
+			add("This owner will manage membership.")
 		}
 		if u.page == removing {
 			lines = lines[:len(lines)-1]
-			add("移除这台设备？已有历史无法收回。")
-			prompt = "  Y 移除   N 取消"
+			add("Remove device? They keep past messages.")
+			prompt = "  Y Remove   N Cancel"
 		}
 	case waitingRoom:
-		add("等待对方确认，最多一分钟。Esc 取消")
-		prompt = "  等待中"
+		add("Waiting for confirmation (60s). Esc Cancel")
+		prompt = "  Waiting"
 	case members:
 		for i, p := range s.Members {
-			state := "离线"
+			state := "offline"
 			if p.Online {
-				state = paint(plain, sky, "在线")
+				state = paint(plain, sky, "online")
 			}
 			if p.ID == s.Owner {
-				state += "  群主"
+				state += "  Owner"
 			}
 			if p.ID == s.Self {
-				state += "  我"
+				state += "  Me"
 			}
 			add(fmt.Sprintf("%2d  %s  %s  %s", i+1, mini(plain, p.Color), chat.Nickname(p.ID), state))
 		}
-		prompt = "  Esc 返回"
+		prompt = "  Esc Back"
 		if s.Owner == s.Self {
-			prompt = "  Esc 返回    移除成员编号 > "
+			prompt = "  Esc Back    Remove member # > "
 		}
 	case talking:
 		online := 0
@@ -462,16 +462,16 @@ func (u *roomUI) View() tea.View {
 			}
 		}
 		if u.started {
-			title += fmt.Sprintf("   %d/%d 在线", online, len(s.Members))
+			title += fmt.Sprintf("   %d/%d online", online, len(s.Members))
 		} else {
-			title += "    离线"
+			title += "    offline"
 		}
-		hints := "F3 成员   PgUp 历史   Esc 锁定"
+		hints := "F3 Members   PgUp History   Esc Lock"
 		if u.started && s.Owner == s.Self {
-			hints = "F2 邀请   " + hints
+			hints = "F2 Invite   " + hints
 		}
 		if u.end > 0 {
-			hints = "历史 · PgUp / PgDn 翻页   Esc 回到最新"
+			hints = "History   PgUp / PgDn Scroll   Esc Latest"
 		}
 		status = hints
 		lines = u.logLines()
@@ -501,7 +501,7 @@ func (u *roomUI) logLines() []string {
 	for _, p := range s.Posts {
 		name := chat.Nickname(p.Author)
 		if s.Self == p.Author {
-			name = "我"
+			name = "Me"
 		}
 		lines = append(lines, "  "+mini(plain, p.Color)+" "+name+" > "+p.Text)
 	}

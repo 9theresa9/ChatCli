@@ -15,3 +15,5 @@ profile-*
 __pycache__/
 room.db
 .room-*
+companion.name
+.companion-*

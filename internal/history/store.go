@@ -20,7 +20,7 @@ import (
 const bucket = "ChatCli/room/v1"
 const MaxRecords = 50000
 
-var ErrLocked = errors.New("口令错误或群记录损坏，未解锁")
+var ErrLocked = errors.New("Wrong passphrase or damaged history")
 
 type Store struct {
 	db    *bolt.DB
@@ -52,7 +52,7 @@ func derive(pass, salt []byte) []byte { return argon2.IDKey(pass, salt, 3, 64*10
 // corrupted database. Creation publishes a fully initialized file in one link.
 func Create(path string, pass, meta []byte) (*Store, error) {
 	if utf8.RuneCount(pass) < 8 || len(pass) > 512 || !utf8.Valid(pass) {
-		return nil, errors.New("请设置至少 8 个字符的口令")
+		return nil, errors.New("Use at least 8 characters")
 	}
 	f, e := os.CreateTemp(filepath.Dir(path), ".room-*")
 	if e != nil {
@@ -107,7 +107,7 @@ func Unlock(path string, pass []byte, visit func([]byte) error) (*Store, []byte,
 	}
 	db, e := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
 	if e != nil {
-		return nil, nil, errors.New("无法打开群记录，请检查文件及其他窗口")
+		return nil, nil, errors.New("Cannot open history. Check the file and close other sessions.")
 	}
 	s := &Store{db: db}
 	var meta []byte
@@ -169,7 +169,7 @@ func (s *Store) SaveMeta(meta []byte) error {
 }
 func (s *Store) Append(data []byte) error {
 	if s.count >= MaxRecords {
-		return errors.New("群记录已达上限")
+		return errors.New("Room history is full")
 	}
 	i := s.count + 1
 	err := s.db.Update(func(tx *bolt.Tx) error {

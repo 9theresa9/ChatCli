@@ -22,16 +22,16 @@ class Window:
                                   env=dict(os.environ, TERM="xterm-256color"))
         self.screen = pyte.Screen(80, 24)
         self.stream = pyte.Stream(self.screen)
-        self.wait("输入 / 查看命令")
+        self.wait("Type / for commands")
         self.line("/room")
-        self.wait("口令 >")
+        self.wait("Passphrase >")
         self.line(self.secret)
         if new:
-            self.wait("再输入一次")
+            self.wait("Repeat to confirm")
             self.line(self.secret)
-            self.wait("创建群")
+            self.wait("Create a room")
         else:
-            self.wait("离线打开")
+            self.wait("Open offline")
 
     def line(self, text):
         self.proc.send(text+"\r")
@@ -59,40 +59,40 @@ class Window:
 
 def invite(owner, new):
     new.line("2")
-    new.wait("同一 Wi-Fi")
+    new.wait("Same Wi-Fi")
     new.line("2")
-    new.wait("选择群主")
+    new.wait("Select the owner")
     owner.line("/invite")
-    owner.wait("选择要邀请")
+    owner.wait("Select someone to invite")
     time.sleep(3)
     owner.line("1")
-    first = owner.wait("对方指纹")
+    first = owner.wait("Their fingerprint")
     pattern = r"[A-F0-9]{8}(?: [A-F0-9]{8}){3}"
     x = re.findall(pattern, first)
     assert len(x) == 4
     for i in range(1, 4):
         new.line(str(i))
-        y = re.findall(pattern, new.wait("对方指纹"))
+        y = re.findall(pattern, new.wait("Their fingerprint"))
         if x == y[2:] + y[:2]:
             break
         new.proc.send("n")
-        new.wait("选择群主")
+        new.wait("Select the owner")
     else:
         raise AssertionError("fingerprints")
     owner.proc.send("y")
     new.proc.send("y")
     for w in [new, owner]:
-        w.wait("F3 成员")
+        w.wait("F3 Members")
 
 
 with tempfile.TemporaryDirectory() as root:
     a = Window(os.path.join(root, "a"))
     a.line("1")
-    a.wait("群名 >")
+    a.wait("Room name >")
     a.line("小伙伴")
-    a.wait("同一 Wi-Fi")
+    a.wait("Same Wi-Fi")
     a.line("2")
-    a.wait("F2 邀请")
+    a.wait("F2 Invite")
     a.line("入群前内容")
     a.wait("入群前内容")
     b = Window(os.path.join(root, "b"))
@@ -100,14 +100,14 @@ with tempfile.TemporaryDirectory() as root:
     c = Window(os.path.join(root, "c"))
     invite(a, c)
     for w in [a, b, c]:
-        assert ("入群前内容" in w.wait("3/3 在线")) == (w is a)
+        assert ("入群前内容" in w.wait("3/3 online")) == (w is a)
     a.line("/members")
-    a.wait("移除成员编号")
+    a.wait("Remove member #")
     a.proc.send("\x1b")
-    a.wait("F2 邀请")
+    a.wait("F2 Invite")
     a.stop()
-    b.wait("2/3 在线")
-    c.wait("2/3 在线")
+    b.wait("2/3 online")
+    c.wait("2/3 online")
     b.proc.send("你好朋友")
     b.wait("你好朋友")
     c.line("群主离线")
@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory() as root:
     b.proc.send("\r")
     c.wait("你好朋友")
     b.line("/private-test")
-    b.wait("未知命令")
+    b.wait("Unknown command")
     b.line("//测试斜线")
     assert "private-test" not in c.wait("/测试斜线")
     b.stop()
