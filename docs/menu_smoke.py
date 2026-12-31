@@ -8,7 +8,7 @@ import pexpect
 
 def start(folder):
     p = pexpect.spawn(sys.argv[1], ["-dir", folder, "-still"],
-                      dimensions=(27, 100), encoding="utf-8", timeout=16,
+                      dimensions=(24, 80), encoding="utf-8", timeout=16,
                       env=dict(os.environ, TERM="xterm-256color"))
     p.expect("本机模拟")
     p.send("2\r")
@@ -45,8 +45,15 @@ with tempfile.TemporaryDirectory() as folder:
         b.send("y")
         for p in (a, b):
             p.expect("回车发送")
-        a.send("你好朋友\r")
+        # Committed Unicode only. The PTY cannot drive an IME candidate window.
+        a.send("你好朋友")
+        a.expect("你好朋友")
+        b.send("刷新测试\r")
+        a.expect("刷新测试")
+        assert b.expect(["你好朋友", pexpect.TIMEOUT], timeout=.5) == 1
+        a.send("\r")
         b.expect("你好朋友")
+        assert b.expect(["你好朋友", pexpect.TIMEOUT], timeout=.5) == 1
         b.send("我收到啦\r")
         a.expect("我收到啦")
         a.send("\x1b")
