@@ -1,0 +1,145 @@
+package chat
+
+import (
+	"errors"
+	"github.com/9theresa9/ChatCli/internal/identity"
+	"github.com/9theresa9/ChatCli/internal/network"
+	"net"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testNode(t *testing.T) *Client {
+	t.Helper()
+	b, k, e := identity.Simulation()
+	if e != nil {
+		t.Fatal(e)
+	}
+	transport, e := network.New(k)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ln, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	n := &Client{devices: b, guided: true, ln: ln, secure: transport, events: make(chan Event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
+	go n.accept(ln, false)
+	t.Cleanup(n.Close)
+	return n
+}
+
+func hint(n *Client) network.Candidate {
+	return network.Candidate{ID: n.Self(), Addr: n.Address(), Color: 1, Expires: time.Now().Add(10 * time.Second)}
+}
+
+func TestNoisePinsSelection(t *testing.T) {
+	a, b, fake := testNode(t), testNode(t), testNode(t)
+	if !a.Authorize(hint(b), time.Now()) || !fake.Authorize(hint(a), time.Now()) {
+		t.Fatal("setup")
+	}
+	bad := strings.Replace(fake.Address(), fake.Self(), b.Self(), 1)
+	spoof := hint(b)
+	spoof.Addr = bad
+	if !a.Authorize(spoof, time.Now()) || a.Connect(bad) != "Connecting..." {
+		t.Fatal("spoof setup")
+	}
+	waitIdle(t, a)
+	if a.current() != nil || len(a.Snapshot().Friends) != 0 || len(fake.Snapshot().Friends) != 0 {
+		t.Fatal("wrong identity accepted")
+	}
+	a.Authorize(hint(b), time.Now())
+	a.Connect(b.Address())
+	waitIdle(t, a)
+	if a.current() != nil || len(a.Snapshot().Friends) != 0 || len(b.Snapshot().Friends) != 0 {
+		t.Fatal("one-sided pairing")
+	}
+	b.Authorize(hint(a), time.Now())
+	a.Connect(b.Address())
+	for _, n := range []*Client{a, b} {
+		select {
+		case e := <-n.events:
+			if !strings.HasPrefix(e.Text, "Online") {
+				t.Fatal(e)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("no authenticated session")
+		}
+		if len(n.Snapshot().Friends) != 1 {
+			t.Fatal("not saved")
+		}
+	}
+}
+
+func waitIdle(t *testing.T, n *Client) {
+	t.Helper()
+	until := time.Now().Add(3 * time.Second)
+	for len(n.slots) > 0 {
+		if time.Now().After(until) {
+			t.Fatal("still active")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestCancelAndExpiry(t *testing.T) {
+	a, b := testNode(t), testNode(t)
+	c := hint(b)
+	if a.Authorize(c, c.Expires) {
+		t.Fatal("expired")
+	}
+	if !a.Authorize(c, time.Now()) || !a.approved(c.ID) {
+		t.Fatal("missing confirmation")
+	}
+	a.CancelPair()
+	if a.approved(c.ID) || len(a.Snapshot().Friends) > 0 {
+		t.Fatal("cancel persisted")
+	}
+	if !a.Authorize(c, time.Now()) || a.Forget(c.ID) != "Removed" || a.approved(c.ID) {
+		t.Fatal("revocation")
+	}
+}
+
+func TestSwitchMode(t *testing.T) {
+	n, err := Open(Config{Simulation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	ln := n.ln
+	n.slots <- struct{}{}
+	if !strings.Contains(n.SwitchMode("192.168.1.2"), "Busy") {
+		t.Fatal("pending connection")
+	}
+	<-n.slots
+	n.port = 65536
+	if !strings.Contains(n.SwitchMode("192.168.1.2"), "unchanged") || n.ln != ln {
+		t.Fatal("bind failure")
+	}
+	// Exercise the live handover with a second loopback listener only.
+	n.port = 0
+	n.mu.Lock()
+	other, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		n.mu.Unlock()
+		t.Fatal(err)
+	}
+	n.ln = &alternateListener{other}
+	n.lan = true
+	n.mu.Unlock()
+	ln.Close()
+	if n.SwitchMode("127.0.0.1") != "" || n.lan {
+		t.Fatal("switch back")
+	}
+	other.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second))
+	if _, err := other.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatal("old listener still open")
+	}
+}
+
+type alternateListener struct{ net.Listener }
+
+func (l *alternateListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.ParseIP("192.168.1.10"), Port: l.Listener.Addr().(*net.TCPAddr).Port}
+}

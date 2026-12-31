@@ -1,47 +1,33 @@
-package main
+package identity
 
 import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/9theresa9/ChatCli/internal/textsafe"
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"os"
 	"path/filepath"
 	"sync"
-	"unicode"
-	"unicode/utf8"
-
-	"github.com/libp2p/go-libp2p/core/crypto"
-	"github.com/libp2p/go-libp2p/core/peer"
 )
 
-type contact struct {
+type Contact struct {
 	Alias string
 	Color int
 }
-type profile struct {
+type Profile struct {
 	Color   int
-	Friends map[string]contact
+	Friends map[string]Contact
 }
-type book struct {
-	sync.RWMutex
-	path string
-	self peer.ID
-	profile
-}
-
-func printable(s string, limit int) bool {
-	if len(s) == 0 || len(s) > limit || !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if !unicode.IsPrint(r) {
-			return false
-		}
-	}
-	return true
+type Book struct {
+	mu      sync.RWMutex
+	path    string
+	Self    peer.ID
+	profile Profile
 }
 
-func openBook(dir string) (*book, crypto.PrivKey, error) {
+func Open(dir string) (*Book, crypto.PrivKey, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, nil, err
 	}
@@ -79,7 +65,7 @@ func openBook(dir string) (*book, crypto.PrivKey, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	b := &book{path: filepath.Join(dir, "profile.json"), self: id, profile: profile{Color: 1, Friends: map[string]contact{}}}
+	b := &Book{path: filepath.Join(dir, "profile.json"), Self: id, profile: Profile{Color: 1, Friends: map[string]Contact{}}}
 	raw, err := os.ReadFile(b.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return b, key, nil
@@ -87,33 +73,34 @@ func openBook(dir string) (*book, crypto.PrivKey, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if json.Unmarshal(raw, &b.profile) != nil || b.Color < 1 || b.Color > 10 || b.Friends == nil || len(b.Friends) > 10 {
+	if json.Unmarshal(raw, &b.profile) != nil || b.profile.Color < 1 || b.profile.Color > 10 || b.profile.Friends == nil || len(b.profile.Friends) > 10 {
 		return nil, nil, errors.New("bad profile")
 	}
-	for k, v := range b.Friends {
+	for k, v := range b.profile.Friends {
 		p, e := peer.Decode(k)
-		if e != nil || p.String() != k || p == id || !printable(v.Alias, 24) || v.Color < 1 || v.Color > 10 {
+		if e != nil || p.String() != k || p == id || !textsafe.Printable(v.Alias, 24) || v.Color < 1 || v.Color > 10 {
 			return nil, nil, errors.New("bad friend")
 		}
 	}
 	return b, key, nil
 }
-func (b *book) snapshot() profile {
-	b.RLock()
-	defer b.RUnlock()
-	p := profile{b.Color, map[string]contact{}}
-	for k, v := range b.Friends {
+
+func (b *Book) Snapshot() Profile {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	p := Profile{b.profile.Color, map[string]Contact{}}
+	for k, v := range b.profile.Friends {
 		p.Friends[k] = v
 	}
 	return p
 }
 
-// Only the command loop writes the contact book.
-func (b *book) save(p profile) bool {
+// Publish a new snapshot only after persistence succeeds.
+func (b *Book) Save(p Profile) bool {
 	if b.path == "" {
-		b.Lock()
+		b.mu.Lock()
 		b.profile = p
-		b.Unlock()
+		b.mu.Unlock()
 		return true
 	}
 	raw, err := json.Marshal(p)
@@ -129,14 +116,14 @@ func (b *book) save(p profile) bool {
 	if f.Close() != nil || err != nil || os.Rename(f.Name(), b.path) != nil {
 		return false
 	}
-	b.Lock()
+	b.mu.Lock()
 	b.profile = p
-	b.Unlock()
+	b.mu.Unlock()
 	return true
 }
 
 // Simulation identities and contacts live only for this run.
-func simulationBook() (*book, crypto.PrivKey, error) {
+func Simulation() (*Book, crypto.PrivKey, error) {
 	k, _, err := crypto.GenerateEd25519Key(rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -145,5 +132,5 @@ func simulationBook() (*book, crypto.PrivKey, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return &book{self: id, profile: profile{Color: 1 + int(id[len(id)-1])%10, Friends: map[string]contact{}}}, k, nil
+	return &Book{Self: id, profile: Profile{Color: 1 + int(id[len(id)-1])%10, Friends: map[string]Contact{}}}, k, nil
 }

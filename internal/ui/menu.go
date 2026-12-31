@@ -1,7 +1,9 @@
-package main
+package ui
 
 import (
 	"fmt"
+	"github.com/9theresa9/ChatCli/internal/network"
+	"github.com/9theresa9/ChatCli/internal/textsafe"
 	tea "github.com/charmbracelet/bubbletea"
 	"strconv"
 	"strings"
@@ -10,8 +12,8 @@ import (
 type launch struct {
 	back           bool
 	choice         int
-	options        []adapter
-	selected       adapter
+	options        []network.Adapter
+	selected       network.Adapter
 	digits, notice string
 }
 
@@ -61,7 +63,11 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch i {
 		case 1:
-			l.options = append([]adapter{}, adapters()...)
+			items, err := network.Adapters(true)
+			l.options = append([]network.Adapter{}, items...)
+			if err != nil {
+				l.notice = "系统未能列出全部网卡，请检查网络设置。"
+			}
 		case 2, 3:
 			l.choice = i
 			return l, tea.Quit
@@ -71,6 +77,7 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return l, nil
 }
+
 func (l *launch) View() string {
 	var b strings.Builder
 	b.WriteString("\n  [o^o]   ChatCli     选编号后按回车\n\n")
@@ -79,11 +86,11 @@ func (l *launch) View() string {
 	} else {
 		b.WriteString("  选择本机 Wi-Fi 网卡   Esc 返回\n  开启后会在此局域网发送公开设备 ID、颜色和端口。\n  请确认网卡名称，勿误选 VPN 或虚拟网卡。\n\n")
 		for i, a := range l.options {
-			name := a.iface.Name
-			if !printable(name, 80) {
-				name = fmt.Sprintf("网卡 #%d", a.iface.Index)
+			name := a.Interface.Name
+			if !textsafe.Printable(name, 80) {
+				name = fmt.Sprintf("网卡 #%d", a.Interface.Index)
 			}
-			fmt.Fprintf(&b, "  %d   %s   %s\n", i+1, name, a.ip)
+			fmt.Fprintf(&b, "  %d   %s   %s\n", i+1, name, a.IP)
 		}
 		if len(l.options) == 0 {
 			b.WriteString("  未找到可用私网网卡，请检查 Wi-Fi。可返回选 3 手动连接。\n")
