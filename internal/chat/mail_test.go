@@ -164,6 +164,44 @@ func TestManualReconnectRoutesMessages(t *testing.T) {
 	}
 }
 
+func TestSelectionDuringManualConnect(t *testing.T) {
+	me := mailNode(t, t.TempDir(), "me")
+	a := mailNode(t, t.TempDir(), "A")
+	b := mailNode(t, t.TempDir(), "B")
+	linkMail(t, me, a)
+	me.SelectPeer("")
+	if got := me.Trust(b.Self(), "B"); got != "Trusted "+b.Self() {
+		t.Fatal(got)
+	}
+	if got := b.Trust(me.Self(), "me"); got != "Trusted "+me.Self() {
+		t.Fatal(got)
+	}
+
+	// Hold B's accept loop until the user selects A after issuing /connect B.
+	addr := b.Address()
+	b.mu.Lock()
+	result := me.Connect(addr)
+	selected := me.SelectPeer(a.Self())
+	b.mu.Unlock()
+	if result != "Connecting..." || !selected {
+		t.Fatalf("connect B: %s, select A: %t", result, selected)
+	}
+	eventuallyRoom(t, func() bool {
+		peers := me.Chats()
+		return len(peers) == 2 && peers[0].Online && peers[1].Online
+	})
+	if current := me.Current(); current == nil || current.ID != a.Self() || me.Focus() != a.Self() {
+		t.Fatal("late handshake with B replaced the newer selection of A")
+	}
+	if err := me.Send("still for A"); err != "" {
+		t.Fatal(err)
+	}
+	eventuallyRoom(t, func() bool {
+		rows := a.Recent(1)
+		return len(rows) == 1 && rows[0].Text == "still for A"
+	})
+}
+
 func TestBackgroundIsolation(t *testing.T) {
 	a, b, c := mailNode(t, t.TempDir(), "same"), mailNode(t, t.TempDir(), "same"), mailNode(t, t.TempDir(), "same")
 	linkMail(t, a, b)

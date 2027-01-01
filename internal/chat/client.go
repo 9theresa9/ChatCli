@@ -166,6 +166,7 @@ type Client struct {
 	done             chan struct{}
 	mu               sync.Mutex
 	active           *session
+	focusVersion     uint64 // guarded by mu, advanced by manual dials and explicit selections
 	guided           bool
 	permit           network.Candidate
 }
@@ -228,7 +229,7 @@ func (n *Client) accept(ln net.Listener, lan bool) {
 		}
 		select {
 		case n.slots <- struct{}{}:
-			go n.run(c, "", "", nil)
+			go n.run(c, "", "", nil, 0)
 		default:
 			c.Close()
 		}
@@ -252,10 +253,12 @@ func (n *Client) Connect(addr string) string {
 		}
 		return "Invalid address. Ask for a fresh /addr (private IPv4 only)"
 	}
-	if !n.approved(id.String()) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.approvedLocked(id.String()) {
 		return "Untrusted. Verify full ID out of band before /trust"
 	}
-	if n.current() != nil {
+	if n.active != nil {
 		return "Busy. Use /disconnect first"
 	}
 	select {
@@ -264,14 +267,19 @@ func (n *Client) Connect(addr string) string {
 		if n.lan {
 			local = &net.TCPAddr{IP: n.ln.Addr().(*net.TCPAddr).IP}
 		}
-		go n.run(nil, endpoint, id, local)
+		var selection uint64
+		if !n.guided {
+			n.focusVersion++
+			selection = n.focusVersion
+		}
+		go n.run(nil, endpoint, id, local, selection)
 		return "Connecting..."
 	default:
 		return "Busy"
 	}
 }
 
-func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCPAddr) {
+func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCPAddr, selection uint64) {
 	defer func() { <-n.slots }()
 
 	outbound := raw == nil
@@ -291,7 +299,7 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 		return
 	}
 	s := &session{Conn: c, id: id, color: color, out: make(chan string, 8), mail: network.SupportsMail(c)}
-	if !n.activate(s, outbound) {
+	if !n.activate(s, selection) {
 		return
 	}
 	defer n.workers.Done()

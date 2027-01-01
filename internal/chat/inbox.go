@@ -34,6 +34,7 @@ func (n *Client) SelectPeer(id string) bool {
 	if id != "" && !n.known[id] {
 		return false
 	}
+	n.focusVersion++
 	n.focus = id
 	n.active = n.sessions[id]
 	n.revision.Add(1)
@@ -160,7 +161,7 @@ func (n *Client) reconnect() {
 						local := &net.TCPAddr{IP: n.ln.Addr().(*net.TCPAddr).IP}
 						go func() {
 							defer func() { n.mu.Lock(); delete(n.dialing, c.ID); n.mu.Unlock() }()
-							n.run(nil, endpoint, want, local)
+							n.run(nil, endpoint, want, local, 0)
 						}()
 					default:
 					}
