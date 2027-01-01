@@ -80,6 +80,16 @@ ChatCli installs no system service and does not start at boot. Sleep, shutdown, 
 
 Use `chatcli -foreground` for a standalone session. The legacy `-dir`, `-advanced`, `-line`, `-lan`, and nonzero `-port` options also run in the foreground. Avoid opening the same database in two processes.
 
+### Private alerts
+
+Use `/notify` at home or in a chat to see the current mode. Settings last for the running process, including across terminal reattachment. A new process starts with `/notify off`.
+
+- `/notify bell` rings an attached terminal if it supports the bell.
+- `/notify desktop` works even after detaching while private chat is unlocked. Linux needs a desktop session and a trusted system installation of `notify-send`. Windows uses the system notification sound.
+- `/notify off` silences alerts.
+
+New incoming texts, including newly synced room posts and mailbox messages, can trigger one alert every five seconds across all chats. Sent messages, duplicates, receipts and file offers stay silent. The Linux notice says only **ChatCli · New message**. Alerts reveal arrival timing to people nearby and may appear in OS notification history. Delivery is best effort and never marks messages read.
+
 ## Group rooms
 
 At home or in an open room, use `/rooms` to list saved slot numbers and `/room N` to open a slot from 1 to 99. For example, use `/room 2` to set up a second room. Choose a separate local passphrase for each new slot. Each room supports up to **10 devices**, including yours.
@@ -122,3 +132,13 @@ If a friend doesn't appear, check that both devices use the same mode and networ
 For terminals with limited color support, try `chatcli -plain`. Use `chatcli -color always` to force color or `chatcli -still` to disable animation.
 
 To build from source with Go 1.26 or later, run `go build -trimpath -buildvcs=false -o chatcli.exe .` in the repository root. On Linux, use `-o chatcli`.
+
+## Building and extending ChatCli
+
+The **Release** workflow builds the main client with CGO disabled for Linux and Windows on amd64 and arm64. Manual runs upload a `chatcli` workflow artifact. Pushing a `v*` tag also publishes the four binaries and `SHA256SUMS.txt` to GitHub Releases. Verify the downloads with `sha256sum -c SHA256SUMS.txt` in the directory containing all four files. On Windows, compare `Get-FileHash .\chatcli-windows-amd64.exe -Algorithm SHA256` with its entry. On Linux, make the selected binary executable with `chmod +x`.
+
+For trusted, compiled-in extensions, create one [extension.Registry](internal/extension/registry.go) per session and set `ui.Options.Extensions` in `main.go` before dispatch to foreground or background mode. Check registration errors at startup.
+
+- `Register(extension.Command{Name, Usage, Run})` adds a local chat command. Names start with a slash and a lowercase ASCII letter. Built-ins and aliases are reserved. The handler receives a context and whitespace-separated arguments, and returns one printable line (up to 4096 bytes) or an error. Type `/` in chat to see usage.
+- `OnMessage(func(context.Context, extension.Message) error)` observes accepted texts, including queued sends. Events carry local time, direction, scope and a peer or group ID. Keep IDs private. The API omits bodies, quotes and display names.
+- Calls have a two-second deadline. Honor cancellation. Go cannot forcibly stop a handler that ignores its context. Each command allows one active call. Hooks run asynchronously with up to eight concurrent calls each, without ordering guarantees. Saturation drops events for that observer. `Failures()` counts dropped and failed hook calls without logging private details. Extensions run with the client's privileges.
