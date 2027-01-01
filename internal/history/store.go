@@ -204,6 +204,7 @@ func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.key)
+	s.count = 0
 	s.cache = nil
 	s.dir = directory{}
 	return err
