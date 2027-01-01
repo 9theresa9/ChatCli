@@ -178,10 +178,7 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 				return e
 			}
 			defer clear(data)
-			if e = x.files.MailReceive(*l.File, data); e != nil {
-				return e
-			}
-			answer, e = x.files.MailOffer(*l.File)
+			answer, e = x.files.MailReceive(*l.File, data)
 			if e != nil {
 				return e
 			}

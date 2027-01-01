@@ -82,20 +82,30 @@ func (h *Hub) MailOffer(p Packet) (string, error) {
 	h.active = &job{offer: p, incoming: true, remote: l, peers: map[*Link]*stream{l: {last: time.Now()}}}
 	return "", nil
 }
-func (h *Hub) MailReceive(p Packet, b []byte) error {
+
+// Return only a committed decision. A failed local write keeps consent
+// and the relay copy, so the next poll can retry from byte zero.
+func (h *Hub) MailReceive(p Packet, b []byte) (string, error) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	j := h.active
-	if j == nil || j.remote == nil || !j.confirmed || j.offer.ID != p.ID || len(b) != j.offer.Size {
-		h.mu.Unlock()
-		return history.ErrLocked
+	if j == nil || j.remote == nil || !j.confirmed || j.offer.ID != p.ID {
+		return "", history.ErrLocked
 	}
 	l := j.remote
-	l.control = nil
-	h.mu.Unlock()
-	for i := 0; i < len(b); i += Chunk {
-		l.Receive(&Packet{ID: p.ID, Op: "data", Offset: i, Data: b[i:min(i+Chunk, len(b))]})
+	s := j.peers[l]
+	if s.phase != "receiving" && s.phase != "retry" {
+		return "", history.ErrLocked
 	}
-	return nil
+	l.control = nil
+	h.finishReceive(l, j, s, b)
+	if h.active == j {
+		s.phase = "retry"
+	}
+	if l.control == nil {
+		return "", history.ErrLocked
+	}
+	return l.control.Op, nil
 }
 func (h *Hub) ClearMailPreview() {
 	h.mu.Lock()

@@ -200,23 +200,28 @@ func (h *Hub) Answer(number int, accept bool) {
 	}
 	for l, s := range j.peers {
 		if !accept {
-			h.stop(l, "Declined")
+			h.decline(l, "Declined")
 			return
 		}
 		j.confirmed = true
 		s.phase = "receiving"
 		s.last = time.Now()
-		j.data = make([]byte, 0, j.offer.Size)
+		if j.remote == nil {
+			j.data = make([]byte, 0, j.offer.Size)
+		}
 		l.control = &Packet{ID: j.offer.ID, Op: "accept"}
 	}
 }
-func (h *Hub) stop(l *Link, why string) {
-	if h.active.incoming && h.durable() && (why == "Declined" || why == "Cancelled") {
+func (h *Hub) decline(l *Link, why string) {
+	if h.active.incoming && h.durable() {
 		if h.vault.Update(func(tx *history.Tx) error { return tx.Put("answer/"+h.scope+"/"+h.active.offer.ID, "cancel") }) != nil {
 			h.note = "Cannot save decision"
 			return
 		}
 	}
+	h.stop(l, why)
+}
+func (h *Hub) stop(l *Link, why string) {
 	if h.active.confirmed || h.active.incoming {
 		l.control = &Packet{ID: h.active.offer.ID, Op: "cancel"}
 	}
@@ -243,7 +248,7 @@ func (h *Hub) Cancel() {
 			if s.phase == "saving" {
 				continue
 			}
-			h.stop(l, "Cancelled")
+			h.decline(l, "Cancelled")
 		}
 	}
 }
@@ -267,6 +272,9 @@ func (h *Hub) Status() string {
 					return fmt.Sprintf("File from #%s: %s\nTemporary only. /accept %d or /decline %d", l.peer[max(0, len(l.peer)-8):], info, h.serial, h.serial)
 				}
 				return fmt.Sprintf("File from #%s: %s\nEncrypted locally. /accept %d or /decline %d", l.peer[max(0, len(l.peer)-8):], info, h.serial, h.serial)
+			}
+			if s.phase == "retry" {
+				return h.note + ". Check disk space. Will retry."
 			}
 			if s.phase == "saving" {
 				return "Verifying and saving " + info
@@ -379,48 +387,59 @@ func (l *Link) Receive(p *Packet) {
 		if s.offset != j.offer.Size {
 			return
 		}
-		// All chunks are now in hand. Commit locally without holding the hub
-		// lock. This link is the only packet reader and owns finalization.
-		s.phase = "saving"
-		scope := h.scope
-		h.mu.Unlock()
-		valid := fmt.Sprintf("%x", sha256.Sum256(j.data)) == j.offer.Digest
-		var number int
-		var e, pictureErr error
-		if valid {
-			_, pictureErr = decodePicture(j.offer.Name, j.data)
-		}
-		if valid && pictureErr == nil {
-			number, e = h.storeFile(scope, l.peer, j.offer, false, j.data, 0)
-		}
-		h.mu.Lock()
-		if h.active != j || j.peers[l] != s {
-			return
-		}
-		if !valid {
-			h.stop(l, "Checksum mismatch")
-			return
-		}
-
-		if pictureErr != nil {
-			h.stop(l, pictureErr.Error())
-			return
-		}
-		if e != nil {
-			h.stop(l, "Could not save file")
-			return
-		}
-		h.saved = fmt.Sprintf("Encrypted #%d", number)
-		if h.vault == nil {
-			h.temporary = j.data
-			h.tempName = j.offer.Name
-			h.saved = "Temporary #1"
-		}
-		l.control = &Packet{ID: p.ID, Op: "done"}
-		h.finish(l, "Saved: "+h.saved+"   /files   /view", true)
+		h.finishReceive(l, j, s, j.data)
 	default:
 		h.stop(l, "Invalid file packet")
 	}
+}
+
+// Direct links assemble chunks, mailbox deliveries already own a complete
+// plaintext buffer. Both verify and commit outside the lock before replying.
+func (h *Hub) finishReceive(l *Link, j *job, s *stream, data []byte) {
+	s.phase = "saving"
+	scope := h.scope
+	h.mu.Unlock()
+	valid := len(data) == j.offer.Size && fmt.Sprintf("%x", sha256.Sum256(data)) == j.offer.Digest
+	var number int
+	var e, pictureErr error
+	if valid {
+		_, pictureErr = decodePicture(j.offer.Name, data)
+	}
+	if valid && pictureErr == nil {
+		number, e = h.storeFile(scope, l.peer, j.offer, false, data, 0)
+	}
+	h.mu.Lock()
+	if h.active != j || j.peers[l] != s {
+		return
+	}
+	if !valid || pictureErr != nil {
+		why := "Checksum mismatch"
+		if pictureErr != nil {
+			why = pictureErr.Error()
+		}
+		if j.remote == l {
+			h.decline(l, why)
+		} else {
+			h.stop(l, why)
+		}
+		return
+	}
+	if e != nil {
+		if j.remote == l {
+			h.note = "Could not save file"
+		} else {
+			h.stop(l, "Could not save file")
+		}
+		return
+	}
+	h.saved = fmt.Sprintf("Encrypted #%d", number)
+	if h.vault == nil {
+		h.temporary = data
+		h.tempName = j.offer.Name
+		h.saved = "Temporary #1"
+	}
+	l.control = &Packet{ID: j.offer.ID, Op: "done"}
+	h.finish(l, "Saved: "+h.saved+"   /files   /view", true)
 }
 func (l *Link) Receiving() bool {
 	h := l.h
