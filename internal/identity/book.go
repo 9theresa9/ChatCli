@@ -7,6 +7,7 @@ import (
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -97,12 +98,17 @@ func (b *Book) Snapshot() Profile {
 
 // Publish a new snapshot only after persistence succeeds.
 func (b *Book) Save(p Profile) bool {
-	if b.path == "" {
-		b.mu.Lock()
-		b.profile = p
-		b.mu.Unlock()
-		return true
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p.Friends = maps.Clone(p.Friends)
+	if b.path != "" && !b.write(p) {
+		return false
 	}
+	b.profile = p
+	return true
+}
+
+func (b *Book) write(p Profile) bool {
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return false
@@ -116,9 +122,6 @@ func (b *Book) Save(p Profile) bool {
 	if f.Close() != nil || err != nil || os.Rename(f.Name(), b.path) != nil {
 		return false
 	}
-	b.mu.Lock()
-	b.profile = p
-	b.mu.Unlock()
 	return true
 }
 
