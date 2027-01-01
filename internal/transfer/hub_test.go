@@ -251,3 +251,43 @@ func TestInvitationRevision(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamTimeoutBoundaries(t *testing.T) {
+	now := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		phase            streamPhase
+		durable, expires bool
+	}{
+		{phasePending, true, true},
+		{phaseWaiting, false, true},
+		{phaseWaiting, true, false},
+		{phaseSending, true, true},
+		{phaseAwaitingAck, true, true},
+		{phaseReceiving, true, true},
+		{phaseSaving, false, false},
+	} {
+		s := stream{phase: tc.phase, last: now.Add(-idle)}
+		if s.timedOut(now, tc.durable) || s.timedOut(now.Add(time.Nanosecond), tc.durable) != tc.expires {
+			t.Errorf("wrong idle boundary for phase %d, durable=%t", tc.phase, tc.durable)
+		}
+	}
+}
+
+func TestSavingOwnsFinalDecision(t *testing.T) {
+	h := New(t.TempDir())
+	l := h.Attach("peer")
+	p := Packet{Op: "offer", ID: strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), Name: "file", Size: 1}
+	l.Receive(&p)
+	h.Answer(1, true)
+	if reply := l.Next(); reply == nil || reply.Op != "accept" {
+		t.Fatal("missing consent")
+	}
+	j := h.active
+	j.peers[l].phase = phaseSaving
+	h.Cancel()
+	l.Receive(&Packet{ID: p.ID, Op: "cancel"})
+	l.Close()
+	if h.active != j || j.peers[l] == nil || l.Next() != nil {
+		t.Fatal("cancellation displaced an in-progress save")
+	}
+}

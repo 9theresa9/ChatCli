@@ -42,7 +42,11 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.offer.ID != id {
 		return nil
 	}
-	if state == "Queued" {
+	switch state {
+	case "Queued":
+		if expiry <= 0 || j.clearFailed {
+			return fmt.Errorf("invalid hosting expiry or completed offer")
+		}
 		err := h.vault.Update(func(t *history.Tx) error {
 			return t.Put("offer/"+h.scope, queuedFile{j.offer, j.number, j.created, expiry})
 		})
@@ -50,6 +54,10 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 			j.hosted = expiry
 		}
 		return err
+	case "Delivered", "Declined":
+		// Only terminal decisions may release the durable queue slot.
+	default:
+		return fmt.Errorf("unknown file delivery state %q", state)
 	}
 	// A signed receipt can race a direct retry. Drop an unsent offer or
 	// withdraw one already sent before releasing the local queue slot.
@@ -61,9 +69,8 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 		}
 		delete(j.peers, l)
 	}
-	if !h.clearOffer() {
-		j.clearFailed = true
-		return history.ErrLocked
+	if err := h.clearOffer(); err != nil {
+		return err
 	}
 	h.active = nil
 	h.note = "File: " + state
@@ -101,9 +108,8 @@ func (h *Hub) MailOffer(ctx context.Context, p Packet) (string, error) {
 	if !h.durable() || !validOffer(p) {
 		return "", history.ErrLocked
 	}
-	var answer string
-	if e := h.vault.View(func(t *history.Tx) error { _, e := t.Get("answer/"+h.scope+"/"+p.ID, &answer); return e }); e != nil || answer != "" {
-		return answer, e
+	if answer, err := h.decision(p.ID); err != nil || answer != "" {
+		return answer, err
 	}
 	if j := h.active; j != nil {
 		if j.incoming && j.remote != nil && j.matchesOffer(p) && j.confirmed {
@@ -111,11 +117,7 @@ func (h *Hub) MailOffer(ctx context.Context, p Packet) (string, error) {
 		}
 		return "", nil
 	}
-	h.serial++
-	h.invitationChanged()
-	l := &Link{h: h, peer: h.scope}
-	h.links[l] = true
-	h.active = &job{offer: p, incoming: true, remote: l, peers: map[*Link]*stream{l: {last: time.Now()}}}
+	h.beginInvitation(nil, p)
 	return "", nil
 }
 
@@ -134,13 +136,13 @@ func (h *Hub) MailReceive(p Packet, b []byte) (string, error) {
 	}
 	l := j.remote
 	s := j.peers[l]
-	if s.phase != "receiving" && s.phase != "retry" {
+	if s.phase != phaseReceiving && s.phase != phaseRetry {
 		return "", history.ErrLocked
 	}
 	l.control = nil
 	h.finishReceive(l, j, s, b)
 	if h.active == j {
-		s.phase = "retry"
+		s.phase = phaseRetry
 	}
 	if direct := j.directRetry; direct != nil && h.links[direct] {
 		if h.active == j {
@@ -151,7 +153,7 @@ func (h *Hub) MailReceive(p Packet, b []byte) (string, error) {
 	}
 	if l.control == nil {
 		if h.active == j && j.remote == l && j.mailRevoked {
-			h.finish(l, "Mailbox invitation unavailable", false)
+			h.finish(l, stopped, "Mailbox invitation unavailable")
 		}
 		return "", history.ErrLocked
 	}
@@ -161,11 +163,11 @@ func (h *Hub) ClearMailPreview() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if j := h.active; j != nil && j.remote != nil {
-		if j.peers[j.remote].phase == "saving" {
+		if j.peers[j.remote].phase == phaseSaving {
 			j.mailRevoked = true
 			return
 		}
-		h.finish(j.remote, "Mailbox invitation unavailable", false)
+		h.finish(j.remote, stopped, "Mailbox invitation unavailable")
 	}
 }
 
@@ -176,8 +178,9 @@ func (h *Hub) EndUpload(id string) {
 		j.uploading = false
 		// A link may have attached during the upload. Resume immediately
 		// on failure, or let Next pick up a successfully hosted offer later.
+		now := time.Now()
 		for l := range h.links {
-			h.invite(l)
+			h.invite(l, now)
 		}
 	}
 }

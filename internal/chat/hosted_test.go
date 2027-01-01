@@ -2,7 +2,10 @@ package chat
 
 import (
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -72,6 +75,29 @@ func TestMailboxAttachmentDecisionReplay(t *testing.T) {
 				t.Fatal("offer", err)
 			}
 			receiver.files.Answer(1, true)
+			// A corrupt relay response cannot decide the authenticated offer.
+			if tc.result == "done" {
+				bad := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var req struct{ Nonce string }
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Error(err)
+						return
+					}
+					json.NewEncoder(w).Encode(map[string]any{
+						"Nonce": req.Nonce,
+						"Items": []mailbox.Item{{ID: items[0].ID, Blob: []byte("corrupt")}},
+					})
+				}))
+				defer bad.Close()
+				x := receiver
+				x.remote.Origin, x.remote.HTTP = bad.URL, bad.Client()
+				if err := b.receiveLetter(x, items[0]); !errors.Is(err, mailbox.ErrInvalid) {
+					t.Fatal("relay corruption", err)
+				}
+				if answer, err := receiver.files.MailOffer(t.Context(), p); err != nil || answer != "accept" {
+					t.Fatal("relay corruption changed consent", answer, err)
+				}
+			}
 			// Force the first receipt to fail after decrypting the attachment.
 			receiver.Keys.Remote = [32]byte{}
 			err := b.receiveLetter(receiver, items[0])
