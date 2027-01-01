@@ -58,6 +58,25 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 	return nil
 }
 
+func (j *job) matchesOffer(p Packet) bool {
+	o := j.offer
+	return o.ID == p.ID && o.Name == p.Name && o.Size == p.Size && o.Digest == p.Digest
+}
+
+// Hosting expired. Preserve the original invitation number and consent
+// only for the same authenticated peer and the same file metadata.
+func (h *Hub) resumeDirect(l *Link) {
+	j := h.active
+	delete(h.links, j.remote)
+	delete(j.peers, j.remote)
+	j.remote = nil
+	s := &stream{last: time.Now()}
+	j.peers[l] = s
+	if j.confirmed {
+		j.accept(l, s)
+	}
+}
+
 // An offline invitation follows the same Answer, validation, cancellation,
 // archive and replay paths as a direct transfer. It has no outgoing link.
 func (h *Hub) MailOffer(p Packet) (string, error) {
@@ -71,7 +90,7 @@ func (h *Hub) MailOffer(p Packet) (string, error) {
 		return answer, e
 	}
 	if j := h.active; j != nil {
-		if j.incoming && j.remote != nil && j.offer.ID == p.ID && j.confirmed {
+		if j.incoming && j.remote != nil && j.matchesOffer(p) && j.confirmed {
 			return "accept", nil
 		}
 		return "", nil
@@ -90,8 +109,12 @@ func (h *Hub) MailReceive(p Packet, b []byte) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	j := h.active
-	if j == nil || j.remote == nil || !j.confirmed || j.offer.ID != p.ID {
+	if j == nil || !j.incoming || !j.confirmed || !j.matchesOffer(p) {
 		return "", history.ErrLocked
+	}
+	if j.remote == nil {
+		// A direct retry took over while the relay body was in flight.
+		return "", nil
 	}
 	l := j.remote
 	s := j.peers[l]
@@ -102,6 +125,13 @@ func (h *Hub) MailReceive(p Packet, b []byte) (string, error) {
 	h.finishReceive(l, j, s, b)
 	if h.active == j {
 		s.phase = "retry"
+	}
+	if direct := j.directRetry; direct != nil && h.links[direct] {
+		if h.active == j {
+			h.resumeDirect(direct)
+		} else if l.control != nil {
+			direct.control = l.control
+		}
 	}
 	if l.control == nil {
 		return "", history.ErrLocked

@@ -102,3 +102,112 @@ func TestHostedOfferExpiresOnLiveLink(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectRetryOfMailboxInvitation(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := history.Create(filepath.Join(dir, "private.db"), []byte("test passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	for _, accepted := range []bool{false, true} {
+		h := Archived(dir, vault, false)
+		peer := fmt.Sprint("peer-", accepted)
+		if err := h.Focus(peer); err != nil {
+			t.Fatal(err)
+		}
+		link := h.Attach(peer)
+		data := []byte("fixture")
+		p := Packet{Op: "offer", ID: strings.Repeat("b", 32), Name: "file.txt", Size: len(data), Digest: fmt.Sprintf("%x", sha256.Sum256(data))}
+		if _, err := h.MailOffer(p); err != nil {
+			t.Fatal(err)
+		}
+		if accepted {
+			h.Answer(1, true)
+		}
+		changed := p
+		changed.Name = "other.txt"
+		link.Receive(&changed)
+		if reply := link.Next(); reply != nil && reply.Op == "accept" {
+			t.Fatal("changed offer inherited consent")
+		}
+		link.Receive(&p)
+		if !accepted {
+			if !link.Pending() || link.Next() != nil {
+				t.Fatal("pending invitation did not move to direct link")
+			}
+			h.Answer(1, true)
+		}
+		if reply := link.Next(); reply == nil || reply.Op != "accept" || reply.ID != p.ID {
+			t.Fatal("direct retry lost consent", reply)
+		}
+		link.Receive(&Packet{ID: p.ID, Op: "data", Data: data})
+		if reply := link.Next(); reply == nil || reply.Op != "done" {
+			t.Fatal("direct retry did not finish", reply)
+		}
+		if answer, err := h.MailOffer(p); err != nil || answer != "done" {
+			t.Fatal("late mailbox copy was not deduplicated", answer, err)
+		}
+		link.Close()
+	}
+}
+
+func TestDirectRetryDuringMailboxCommit(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := history.Create(filepath.Join(dir, "private.db"), []byte("test passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	h := Archived(dir, vault, false)
+	if err := h.Focus("peer"); err != nil {
+		t.Fatal(err)
+	}
+	link := h.Attach("peer")
+	defer link.Close()
+	data := []byte("fixture")
+	p := Packet{Op: "offer", ID: strings.Repeat("c", 32), Name: "file.txt", Size: len(data), Digest: fmt.Sprintf("%x", sha256.Sum256(data))}
+	if _, err := h.MailOffer(p); err != nil {
+		t.Fatal(err)
+	}
+	h.Answer(1, true)
+	// Hold the writer while the confirmed attachment enters the saving phase.
+	result := make(chan string, 1)
+	err = vault.Update(func(*history.Tx) error {
+		go func() {
+			answer, err := h.MailReceive(p, data)
+			if err != nil {
+				answer = err.Error()
+			}
+			result <- answer
+		}()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			h.mu.Lock()
+			j := h.active
+			saving := j != nil && j.peers[j.remote].phase == "saving"
+			h.mu.Unlock()
+			if saving {
+				break
+			}
+			if time.Now().After(deadline) {
+				return history.ErrLocked
+			}
+			time.Sleep(time.Millisecond)
+		}
+		link.Receive(&p)
+		if link.Next() != nil {
+			return history.ErrLocked
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer := <-result; answer != "done" {
+		t.Fatal(answer)
+	}
+	if reply := link.Next(); reply == nil || reply.Op != "done" || reply.ID != p.ID || link.Next() != nil {
+		t.Fatal("direct retry did not receive the committed decision", reply)
+	}
+}

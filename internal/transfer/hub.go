@@ -38,6 +38,7 @@ type stream struct {
 type job struct {
 	uploading       bool
 	remote          *Link
+	directRetry     *Link // matching direct offer received during a mailbox commit
 	created, hosted int64
 	number          int
 	offer           Packet
@@ -225,13 +226,17 @@ func (h *Hub) Answer(number int, accept bool) {
 		}
 		j.confirmed = true
 		h.invitationChanged()
-		s.phase = "receiving"
-		s.last = time.Now()
-		if j.remote == nil {
-			j.data = make([]byte, 0, j.offer.Size)
-		}
-		l.control = &Packet{ID: j.offer.ID, Op: "accept"}
+		j.accept(l, s)
 	}
+}
+
+func (j *job) accept(l *Link, s *stream) {
+	s.phase = "receiving"
+	s.last = time.Now()
+	if j.remote == nil {
+		j.data = make([]byte, 0, j.offer.Size)
+	}
+	l.control = &Packet{ID: j.offer.ID, Op: "accept"}
 }
 func (h *Hub) decline(l *Link, why string) {
 	if h.active.incoming && h.durable() {
@@ -368,6 +373,14 @@ func (l *Link) Receive(p *Packet) {
 	}
 	j := h.active
 	if p.Op == "offer" {
+		if j != nil && j.remote != nil && l.control == nil && validOffer(*p) && j.matchesOffer(*p) {
+			if j.peers[j.remote].phase == "saving" {
+				j.directRetry = l
+			} else {
+				h.resumeDirect(l)
+			}
+			return
+		}
 		if j != nil || l.control != nil || !validOffer(*p) {
 			if l.control == nil && (j == nil || j.offer.ID != p.ID) {
 				l.control = &Packet{ID: p.ID, Op: "cancel"}
