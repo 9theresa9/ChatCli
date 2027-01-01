@@ -38,6 +38,7 @@ type roomUI struct {
 	editor                        model
 	room                          *chat.Room
 	dir                           string
+	slot, switchTo                int
 	fresh, back, started          bool
 	page                          roomPage
 	confirmation                  []byte
@@ -50,8 +51,10 @@ type roomUI struct {
 func (u *roomUI) close() error {
 	clear(u.editor.input)
 	clear(u.confirmation)
-	if u.room != nil {
-		return u.room.Close()
+	room := u.room
+	*u = roomUI{} // queued ticks must not retain the unlocked view
+	if room != nil {
+		return room.Close()
 	}
 	return nil
 }
@@ -119,6 +122,18 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return u, m.pathKey(v, u.room.Files)
 			}
 			if name, handled := m.slash(v, u.actions()); handled {
+				if name == "/room" || strings.HasPrefix(name, "/room ") {
+					slot, ok := roomNumber(name)
+					switch {
+					case !ok:
+						u.note = roomHelp
+					case slot == u.slot:
+						u.note = "Already in this room."
+					default:
+						u.switchTo = slot
+					}
+					return u, nil
+				}
 				if name == "/read" || strings.HasPrefix(name, "/read ") {
 					n, _ := strconv.Atoi(strings.TrimPrefix(name, "/read "))
 					u.note = "Use /read N for a received message on this page."
@@ -141,12 +156,14 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				switch name {
 				case "":
 					return u, nil
-				case "/home":
+				case "/rooms":
+					m.overlay = roomList(u.dir)
+				case "/home", "/leave":
 					return u.exit()
 				case "/quit", "/exit":
 					return u, tea.Quit
 				case "/help":
-					m.overlay = "/ Commands   // Send a slash   Esc Back"
+					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp
 				case "/members":
 					u.page = members
 				case "/invite":
@@ -307,7 +324,7 @@ func (u *roomUI) unlock() {
 			return
 		}
 	}
-	r, e := chat.OpenRoom(u.dir, pass, u.fresh, loadLook(u.dir).tint())
+	r, e := chat.OpenRoomSlot(u.dir, max(1, u.slot), pass, u.fresh, loadLook(u.dir).tint())
 	if e != nil {
 		u.note = "Cannot unlock. Check your passphrase, files and other sessions."
 		return
@@ -408,7 +425,7 @@ func (u *roomUI) View() tea.View {
 	m := u.editor
 	s := u.snapshot
 	plain := m.plain
-	title := "  " + paint(plain, sky, "ChatCli") + "    Room"
+	title := "  " + paint(plain, sky, "ChatCli") + fmt.Sprintf("    Room #%d", max(1, u.slot))
 	if s.Name != "" {
 		title += "    " + s.Name
 	}
@@ -435,7 +452,7 @@ func (u *roomUI) View() tea.View {
 	case action:
 		add("1   Create a room")
 		add("2   Join a room")
-		add("One room per data folder.")
+		add("Other rooms: /rooms from home.")
 		add("Esc Back")
 	case naming:
 		prompt = "  Room name > "

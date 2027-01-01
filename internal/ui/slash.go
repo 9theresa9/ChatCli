@@ -10,7 +10,7 @@ import (
 type actionItem struct{ name, description string }
 
 var homeActions = []actionItem{
-	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Create or open a room"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/chats", "Saved contacts"}, {"/lock", "Lock private chats"}, {"/quit", "Quit ChatCli"},
+	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Open or create slot N"}, {"/rooms", "List saved rooms"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/chats", "Saved contacts"}, {"/lock", "Lock private chats"}, {"/quit", "Quit ChatCli"},
 }
 var chatActions = []actionItem{{"/send", "Send a file or picture"}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/files", "Browse saved files"}, {"/view", "Preview image N"}, {"/export", "Export plaintext copy N"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
 var advancedActions = append([]actionItem{
@@ -18,7 +18,7 @@ var advancedActions = append([]actionItem{
 }, chatActions...)
 
 func (u *roomUI) actions() []actionItem {
-	items := []actionItem{{"/members", "List members"}, {"/history", "Browse or set count"}, {"/tail", "Show last N with -n"}, {"/latest", "Jump to latest"}, {"/read", "Mark received #N read"}}
+	items := []actionItem{{"/rooms", "List saved rooms"}, {"/room", "Switch to slot N"}, {"/leave", "Lock room and go home"}, {"/members", "List members"}, {"/history", "Browse or set count"}, {"/tail", "Show last N with -n"}, {"/latest", "Jump to latest"}, {"/read", "Mark received #N read"}}
 	if u.started && u.snapshot.Self == u.snapshot.Owner {
 		items = append(items, actionItem{"/invite", "Invite someone"})
 	}

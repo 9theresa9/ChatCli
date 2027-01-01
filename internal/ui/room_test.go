@@ -57,3 +57,52 @@ func TestRoomAdapterWarning(t *testing.T) {
 		t.Fatal(view)
 	}
 }
+
+func TestSwitchRoomLocksPreviousSlot(t *testing.T) {
+	a := &launcher{launch: &launch{dir: t.TempDir(), width: 90, height: 24, plain: true}}
+	defer a.closeRoom()
+	line := func(s string) {
+		a.Update(tea.PasteMsg{Content: s})
+		a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+	line("/room 2")
+	line("sample password")
+	line("sample password")
+	if a.child == nil || a.child.page != action {
+		t.Fatal("new slot was not set up")
+	}
+	u := a.child
+	r := u.room
+	if r.Create("demo") != nil || r.Send("private context") != nil {
+		t.Fatal("room setup")
+	}
+	u.page = talking
+	u.refresh()
+	line("/rooms")
+	if !strings.Contains(a.View().Content, "[2]") {
+		t.Fatal("missing slot")
+	}
+	line("/room ../1")
+	if a.child != u || r.Count() != 1 {
+		t.Fatal("invalid command changed room")
+	}
+	line("/room 1")
+	if a.child == u || a.child.slot != 1 || !a.child.fresh || r.Send("late") == nil || u.room != nil || u.snapshot.Name != "" {
+		t.Fatal("previous slot still open")
+	}
+	a.Update(roomTick{u})
+	if strings.Contains(a.View().Content, "private context") {
+		t.Fatal("stale view")
+	}
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	line("/room 2")
+	line("sample password")
+	if a.child.page != restore || a.child.snapshot.Total != 1 {
+		t.Fatal("reopen failed")
+	}
+	a.child.page = talking
+	line("/leave")
+	if a.child != nil {
+		t.Fatal("room still attached")
+	}
+}

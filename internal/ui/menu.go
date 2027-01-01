@@ -26,7 +26,7 @@ type launch struct {
 	back, plain, picking bool
 	width, height        int
 	look, preview        appearance
-	choice               int
+	choice, slot         int
 	options              []network.Adapter
 	selected             network.Adapter
 	digits, notice       string
@@ -185,7 +185,18 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 		l.rename(value)
 		return l, nil
 	}
+	if strings.HasPrefix(name, "/room ") {
+		slot, ok := roomNumber(name)
+		if !ok {
+			l.notice = roomHelp
+			return l, nil
+		}
+		l.slot, l.choice = slot, 4
+		return l, tea.Quit
+	}
 	switch name {
+	case "/rooms":
+		l.notice = roomList(l.dir)
 	case "/chats", "/contacts":
 		l.choice = 5
 	case "/lock":
@@ -211,7 +222,7 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	case "/advanced", "3":
 		l.choice = 3
 	case "/room", "4":
-		l.choice = 4
+		l.choice, l.slot = 4, 1
 	case "/avatar":
 		l.preview = l.look
 		l.picking = true
@@ -276,6 +287,10 @@ func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.height = sz.Height
 		}
 		_, cmd := a.child.Update(msg)
+		if slot := a.child.switchTo; slot != 0 {
+			a.child.switchTo = 0
+			return a, a.openSlot(slot)
+		}
 		if a.child.back {
 			if a.closeRoom() != nil {
 				a.notice = "Could not close room. Check your disk."
@@ -298,7 +313,5 @@ func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	}
 	a.choice = 0
-	a.prompt = false
-	a.child = &roomUI{dir: a.dir, fresh: !chat.HasRoom(a.dir), editor: model{console: &console{hosted: a.hosted, name: a.companion, plain: a.plain}, width: max(1, a.width), height: max(1, a.height)}}
-	return a, a.child.Init()
+	return a, a.openSlot(a.slot)
 }
