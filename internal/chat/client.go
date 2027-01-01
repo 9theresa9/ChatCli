@@ -143,6 +143,20 @@ type session struct {
 	color int
 	out   chan string
 }
+
+// Discovery may still serve a snapshot while Close drains its worker.
+type discovery interface {
+	List(time.Time) ([]network.Candidate, bool)
+	Close()
+}
+
+type privateDiscovery interface {
+	discovery
+	Guard(string)
+	Revoke()
+	Paused() bool
+}
+
 type Client struct {
 	office           *office
 	name, dir, focus string
@@ -158,7 +172,7 @@ type Client struct {
 	Files            *transfer.Hub
 	adapter          network.Adapter
 	devices          *identity.Book
-	radar            *network.Radar
+	radar            privateDiscovery
 	ln               net.Listener
 	port             int
 	secure           *network.Transport
@@ -180,14 +194,16 @@ func (n *Client) shutdown() {
 	n.mu.Lock()
 	n.cancel()
 	n.office.stop()
-	if n.radar != nil {
-		n.radar.Close()
-	}
+	radar := n.radar
+	n.radar = nil
 	n.ln.Close()
 	for _, s := range n.sessions {
 		s.Close()
 	}
 	n.mu.Unlock()
+	if radar != nil {
+		radar.Close()
+	}
 	n.workers.Wait()
 	if n.vault != nil {
 		n.closeErr = n.vault.Close()
@@ -230,7 +246,7 @@ func (n *Client) accept(ln net.Listener, lan bool) {
 		}
 		n.mu.Lock()
 		source := c.RemoteAddr().(*net.TCPAddr).IP
-		if n.ctx.Err() != nil || ln != n.ln || (n.guided && (!n.adapter.Accepts(source) || n.radar.Paused())) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
+		if n.ctx.Err() != nil || ln != n.ln || (n.guided && (!n.adapter.Accepts(source) || n.wifiPausedLocked())) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
 			n.mu.Unlock()
 			c.Close()
 			continue

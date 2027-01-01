@@ -155,7 +155,7 @@ func (n *Client) reconnect() {
 					continue
 				}
 				n.mu.Lock()
-				if n.ctx.Err() == nil && !n.radar.Paused() && n.known[c.ID] && n.sessions[c.ID] == nil && !n.dialing[c.ID] {
+				if n.ctx.Err() == nil && !n.wifiPausedLocked() && n.known[c.ID] && n.sessions[c.ID] == nil && !n.dialing[c.ID] {
 					select {
 					case n.slots <- struct{}{}:
 						n.dialing[c.ID] = true
@@ -244,7 +244,7 @@ func (n *Client) startDiscovery(a network.Adapter, ip, trusted string) error {
 	if e != nil {
 		return fmt.Errorf("Cannot listen on this adapter. Choose another network.")
 	}
-	var radar *network.Radar
+	var radar privateDiscovery
 	port := ln.Addr().(*net.TCPAddr).Port
 	if trusted != "" {
 		radar, e = network.DiscoverTrusted(a, n.Self(), port, n.Snapshot().Color, trusted)
