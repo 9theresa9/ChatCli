@@ -138,7 +138,7 @@ func (l *launch) welcome(w, h, i int) tea.View {
 	var rows []string
 	available := h - 6
 	if l.help {
-		available -= 5
+		available -= 6
 	}
 	if l.notice != "" {
 		available -= 2
@@ -165,7 +165,7 @@ func (l *launch) welcome(w, h, i int) tea.View {
 		}
 	}
 	if l.help {
-		rows = append(rows, "", "  /wifi Private chat    /rooms List   /room N Open or create", "  /local Local test     /avatar Change avatar", "  /name Rename your companion", "  /advanced Tools       /quit Quit")
+		rows = append(rows, "", "  /wifi Private chat    /rooms List   /room N Open or create", "  /local Local test     /avatar Change avatar", "  /name Rename your companion", "  "+notifyHelp, "  /advanced Tools       /quit Quit")
 	}
 	if l.notice != "" {
 		rows = append(rows, "")

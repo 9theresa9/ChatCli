@@ -13,6 +13,7 @@ import (
 const adapterWarning = "Some adapters could not be listed. Check network settings."
 
 type launch struct {
+	alerts               *alerts
 	extensions           *extension.Registry
 	owner                *Session
 	hosted               bool
@@ -182,6 +183,10 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	l.prompt = true
 	l.notice = ""
 	l.help = false
+	if result, ok := l.alerts.command(name); ok {
+		l.notice = result
+		return l, nil
+	}
 	if value, ok := strings.CutPrefix(name, "/name "); ok {
 		l.rename(value)
 		return l, nil
