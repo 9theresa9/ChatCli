@@ -165,10 +165,11 @@ func (l *launch) welcome(w, h, i int) tea.View {
 		}
 	}
 	if l.help {
-		rows = append(rows, "", "  /wifi Private chat    /room Rooms", "  /local Local test     /avatar Change avatar", "  /name Rename your companion", "  /advanced Tools       /quit Quit")
+		rows = append(rows, "", "  /wifi Private chat    /rooms List   /room N Open or create", "  /local Local test     /avatar Change avatar", "  /name Rename your companion", "  /advanced Tools       /quit Quit")
 	}
 	if l.notice != "" {
-		rows = append(rows, "", "  "+l.notice)
+		rows = append(rows, "")
+		rows = append(rows, strings.Split(ansi.Hardwrap("  "+l.notice, max(1, w-1), true), "\n")...)
 	}
 	footer := "Esc Back   Enter  Chat options"
 	if l.background != nil {
