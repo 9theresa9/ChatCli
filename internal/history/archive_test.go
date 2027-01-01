@@ -123,7 +123,7 @@ func TestCloseDrainsArchiveCommit(t *testing.T) {
 	if err := <-closed; err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(key, make([]byte, len(key))) || s.cache != nil || s.dir.Format != 0 {
+	if !bytes.Equal(key, make([]byte, len(key))) || s.Count() != 0 || s.cache != nil || s.dir.Format != 0 {
 		t.Fatal("key or index survived close")
 	}
 	if s.CheckPass([]byte("test passphrase")) || s.Update(func(*Tx) error { return nil }) == nil {
