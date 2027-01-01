@@ -5,6 +5,7 @@ import (
 	"github.com/9theresa9/ChatCli/internal/history"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func Archived(dir string, s *history.Store, group bool) *Hub {
@@ -48,6 +49,17 @@ func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte
 	})
 	return n, err
 }
+
+func archiveDate(path string) string {
+	parts := strings.SplitN(path, "/", 5)
+	if len(parts) == 5 && parts[0] == "data" {
+		if _, err := time.Parse("060102", parts[1]); err == nil {
+			return parts[1]
+		}
+	}
+	return "[unknown date]"
+}
+
 func (h *Hub) Catalog(cmd, arg string, plain bool) string {
 	h.mu.Lock()
 	scope := h.scope
@@ -88,7 +100,11 @@ func (h *Hub) Catalog(cmd, arg string, plain bool) string {
 					if e != nil {
 						return e
 					}
-					rows = append(rows, fmt.Sprintf("#%d %s %s %s (%d bytes)", i, a.Ref.Path[5:11], strings.Split(a.Ref.Path, "/")[2], a.Name, a.Size))
+					direction := "Received"
+					if a.Sent {
+						direction = "Sent"
+					}
+					rows = append(rows, fmt.Sprintf("#%d %s %s %s (%d bytes)", i, archiveDate(a.Ref.Path), direction, a.Name, a.Size))
 				}
 				if n > 8 {
 					rows = append(rows, fmt.Sprintf("Earlier: /files %d", n-8))
