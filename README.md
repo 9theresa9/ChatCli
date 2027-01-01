@@ -2,7 +2,7 @@
 
 <p align="center"><b>Encrypted terminal chat for friends on the same Wi-Fi. Keep private chats running after you close the terminal.</b></p>
 <p align="center"><code>Go 1.26+</code> · <code>Bubble Tea</code> · <code>libp2p Noise</code> · Windows / Linux</p>
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#private-chat">Private chat</a> · <a href="#background-mode">Background mode</a> · <a href="#group-rooms">Group rooms</a> · <a href="#photos-and-files">Photos and files</a> · <a href="#privacy-and-backups">Privacy</a></p>
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#private-chat">Private chat</a> · <a href="#background-mode">Background mode</a> · <a href="#search-and-reply">Search and reply</a> · <a href="#group-rooms">Group rooms</a> · <a href="#photos-and-files">Photos and files</a> · <a href="#privacy-and-backups">Privacy</a></p>
 
 ## Quick start
 
@@ -43,6 +43,27 @@ Background delivery never marks a message as read. Older clients may not send re
 
 **Direct delivery is the default.** No account or server is required. If your computer shuts down while a message is pending, delivery waits until both devices reconnect. The optional [experimental mailbox](docs/mailbox.md) is off by default. ChatCli provides no hosted service. Only when both devices opt in and a message shows **Queued** can the recipient retrieve it while your computer is off, for up to seven days.
 
+## Search and reply
+
+Use these commands inside an unlocked private chat (including advanced and line modes) or a group room. They are unavailable in temporary local tests. Type `/help` for a reminder.
+
+| Command | What it does |
+| --- | --- |
+| `/search train tickets` | Find a case-insensitive phrase in the current conversation, including quoted text. |
+| `/search from:"Alice Chen" after:2026-05-01 before:2026-05-31 tickets` | Combine a sender, date range and keyword. |
+| `/search scope:private from:me after:2026-05-01T09:00:00Z` | Search outgoing messages across paired contacts in the unlocked private archive. |
+| `/search scope:rooms tickets` | From a room, search it and other saved room slots. |
+| `/search scope:all tickets` | From a room, include both rooms and the unlocked private archive. Unlock private chat first and return home with `/home`. |
+| `/reply 12 Let's take the early train` | Quote message #12 of the current conversation and send a reply. |
+
+The default is `scope:current`. Supply a keyword, a sender or a date filter. Both ends of the range are inclusive. Dates use the entire local day. RFC3339 timestamps include a zone. Messages without a timestamp are excluded from date searches. Times come from device clocks.
+
+Use `from:me`, a full case-sensitive device ID, `from:#abcdefgh` for its last eight characters, a nickname, a private alias or a displayed sender name. Quote names containing spaces. Room names attached to messages are self-reported labels. Use full fingerprints to verify identity.
+
+Each page scans up to 256 messages per conversation, starting with the most recent local entries. Add `page:2` for the preceding block. Results show up to eight short excerpts ordered by message time. Narrow the filters if more match. Each extra room requires a masked passphrase prompt. Enter skips that room and Esc cancels the search. Other rooms open offline and close after each scan. Searching creates no plaintext index, sends no query to peers and never marks messages read. Results are visible on screen and may remain in terminal scrollback.
+
+Use the **local number** shown by `/history` in the source conversation. Switch to that conversation before replying to a search hit. Each reply includes the local reference, the author's device nickname and up to 48 characters of context. Numbers can differ between devices. The quote is part of the sender's message and counts toward its byte limit. Older clients can display it as text. The quote represents what the sender wrote and cannot authenticate the original author. Rooms refuse quotes from before any current member joined.
+
 ## Background mode
 
 Running `chatcli` starts the background process if needed and opens one interactive window. After closing the terminal, run `chatcli status` in another project. If it reports `running (private unlocked)`, private chat is still active. Run `chatcli` again and enter your passphrase to resume.
@@ -61,7 +82,11 @@ Use `chatcli -foreground` for a standalone session. The legacy `-dir`, `-advance
 
 ## Group rooms
 
-Open `/room` and set a separate local room passphrase. Each data directory supports one room with up to **10 devices**, including yours.
+At home or in an open room, use `/rooms` to list saved slot numbers and `/room N` to open a slot from 1 to 99. For example, use `/room 2` to set up a second room. Choose a separate local passphrase for each new slot. Each room supports up to **10 devices**, including yours.
+
+- `/room` opens slot 1, including any existing single-room archive. Slot numbers are local. Friends can choose different numbers.
+- An unused slot offers **Create a room** and **Join a room** after passphrase confirmation. Each slot has its own device keys and encrypted history. Verify fingerprints separately for each room.
+- Switching slots locks the previous room and stops its network connections before the next unlock. `/leave` locks the room and returns home. It keeps the local archive and membership. Only the owner can remove a device from the signed member list using `/members` and the member number.
 
 | Create or join | Find each other | Verify |
 | --- | --- | --- |
@@ -70,7 +95,7 @@ Open `/room` and set a separate local room passphrase. Each data directory suppo
 
 Use `/members` to see who's online. The owner can remove members. Authorized members can chat while the owner is offline. New members can sync messages sent after they joined. Catch-up requires an authorized device that still has the messages. Removal may take time to reach disconnected devices and cannot erase copies they already received.
 
-Press **PgUp** or **PgDn** to browse history. Use `/tail -n 50` for recent messages, `/history 0` to hide earlier messages, or `/history --all` to browse everything in pages. These choices never delete records. Press Esc at the latest messages to lock the room. Reopen it with `/room` and choose how much history to display.
+Press **PgUp** or **PgDn** to browse history. Use `/tail -n 50` for recent messages, `/history 0` to hide earlier messages, or `/history --all` to browse everything in pages. These choices never delete records. Press Esc at the latest messages to lock the room. Reopen it with `/room N` and choose how much history to display.
 
 ## Photos and files
 
@@ -87,6 +112,7 @@ Files must be 1 byte to 8 MiB. Private chat can queue one attachment per contact
 - Wi-Fi discovery advertises your public device ID, color, and connection port. Your chosen name travels with messages. Names and colors can be copied. Verify identities by fingerprint.
 - Set a display name with `/name Luna`. Use `/avatar` to choose a character and color. Characters stay local. Messages keep the color you chose when you sent them. The display name is stored in plaintext in `companion.name`.
 - Protect the entire data directory, including device keys, settings, and any exported or older plaintext files. The default is `%APPDATA%\ChatCli` on Windows and `$XDG_CONFIG_HOME/ChatCli` or `~/.config/ChatCli` on Linux.
+- Slot 1 keeps its original `room.db` and `data/` paths. Additional slots store their databases and shards under `rooms/N/`. Local slot numbers and file metadata are visible. Room names stay encrypted.
 - Before upgrading or backing up, run `chatcli stop`, close standalone sessions, and copy the entire directory. Older versions cannot read an upgraded room index.
 
 ## Troubleshooting
