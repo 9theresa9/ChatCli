@@ -106,3 +106,32 @@ func TestSwitchRoomLocksPreviousSlot(t *testing.T) {
 		t.Fatal("room still attached")
 	}
 }
+
+func TestRoomEditorWipesDeletedInput(t *testing.T) {
+	for _, closing := range []bool{false, true} {
+		buf := []rune("passphrase")
+		u := &roomUI{}
+		u.editor.input = buf[:2]
+		if closing {
+			if err := u.close(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			u.reset()
+		}
+		for _, r := range buf {
+			if r != 0 {
+				t.Fatal("deleted input retained")
+			}
+		}
+	}
+}
+
+func TestDefaultRoomIsSlotOne(t *testing.T) {
+	u := &roomUI{page: talking}
+	u.Update(tea.PasteMsg{Content: "/room 1"})
+	u.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if u.switchTo != 0 || u.note != "Already in this room." {
+		t.Fatal("reopened default room")
+	}
+}

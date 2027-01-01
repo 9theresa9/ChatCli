@@ -52,7 +52,7 @@ type roomUI struct {
 }
 
 func (u *roomUI) close() error {
-	clear(u.editor.input)
+	clear(u.editor.input[:cap(u.editor.input)])
 	clear(u.confirmation)
 	room := u.room
 	*u = roomUI{} // queued ticks must not retain the unlocked view
@@ -68,7 +68,7 @@ func (u *roomUI) Init() tea.Cmd {
 	return tea.Tick(350*time.Millisecond, func(time.Time) tea.Msg { return roomTick{u} })
 }
 func (u *roomUI) reset() {
-	clear(u.editor.input)
+	clear(u.editor.input[:cap(u.editor.input)])
 	u.editor.input = nil
 	u.editor.pos = 0
 	u.editor.overflow = false
@@ -134,7 +134,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					switch {
 					case !ok:
 						u.note = roomHelp
-					case slot == u.slot:
+					case slot == max(1, u.slot):
 						u.note = "Already in this room."
 					default:
 						u.switchTo = slot
