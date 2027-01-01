@@ -150,3 +150,21 @@ func TestIsolatedDiscoveryTargets(t *testing.T) {
 		t.Fatal("stale endpoint or crossed discovery groups")
 	}
 }
+
+func TestRevokedRadarIgnoresInFlightBeacon(t *testing.T) {
+	r, err := Discover(IsolatedLoopback(), "self", 1234, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	now := time.Now()
+	c := Candidate{ID: "peer", Expires: now.Add(beaconLife)}
+	r.Guard("trusted")
+	r.observe(c, now)
+	r.Revoke()
+	// A datagram parsed before revocation may still be waiting on r.mu.
+	r.observe(c, now)
+	if list, failed := r.List(now); !failed || len(list) != 0 || !r.Paused() {
+		t.Fatal("revoked discovery published a candidate")
+	}
+}

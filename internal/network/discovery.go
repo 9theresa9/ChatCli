@@ -136,6 +136,9 @@ func (r *Radar) List(now time.Time) ([]Candidate, bool) {
 func (r *Radar) observe(c Candidate, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.failed {
+		return
+	}
 	for i, v := range r.nearby {
 		if v.ID == c.ID {
 			// parseBeacon constructs the host from the datagram source. A
