@@ -19,6 +19,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -67,10 +68,23 @@ func newTransport(key crypto.PrivKey, mail bool) (*Transport, error) {
 	return &Transport{t}, nil
 }
 
+// Bind the socket itself to the owner, including the gap between Noise
+// authentication and session registration. Stop the hook on normal close.
+type ownedConn struct {
+	net.Conn
+	stop        func() bool
+	closeSocket func() error
+}
+
+func (c *ownedConn) Close() error {
+	c.stop()
+	return c.closeSocket()
+}
+
 // Authenticate returns a Noise-authenticated identity. The application must
 // approve it before calling Exchange or Pump.
-func (t *Transport) Authenticate(raw net.Conn, endpoint string, want peer.ID, local *net.TCPAddr) (net.Conn, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func (t *Transport) Authenticate(parent context.Context, raw net.Conn, endpoint string, want peer.ID, local *net.TCPAddr) (net.Conn, string, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	var c sec.SecureConn
 	var err error
@@ -85,7 +99,12 @@ func (t *Transport) Authenticate(raw net.Conn, endpoint string, want peer.ID, lo
 		}
 	}
 
-	raw.SetDeadline(time.Now().Add(timeout))
+	closeSocket := sync.OnceValue(raw.Close)
+	raw = &ownedConn{Conn: raw, closeSocket: closeSocket, stop: context.AfterFunc(parent, func() { closeSocket() })}
+	if err := raw.SetDeadline(time.Now().Add(timeout)); err != nil {
+		raw.Close()
+		return nil, "", err
+	}
 	if want != "" {
 		c, err = t.secure.SecureOutbound(ctx, raw, want)
 	} else {
@@ -100,6 +119,10 @@ func (t *Transport) Authenticate(raw net.Conn, endpoint string, want peer.ID, lo
 }
 
 func Exchange(c net.Conn, ownColor int) (int, error) {
+	// Noise clears its handshake deadline before handing the stream back.
+	if err := c.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return 0, err
+	}
 	if err := writeFrame(c, hello+"/"+strconv.Itoa(ownColor)); err != nil {
 		return 0, err
 	}
@@ -109,7 +132,7 @@ func Exchange(c net.Conn, ownColor int) (int, error) {
 
 		return 0, errors.New("invalid hello")
 	}
-	return color, nil
+	return color, c.SetDeadline(time.Time{})
 }
 
 // Noise negotiates our text/file multiplexing capability. A legacy peer
@@ -129,8 +152,14 @@ func SupportsFiles(c net.Conn) bool {
 }
 func Pump(c net.Conn, out <-chan string, receive func(string), files *transfer.Link) {
 	finished := make(chan struct{})
-	defer close(finished)
+	writerDone := make(chan struct{})
+	defer func() {
+		close(finished)
+		c.Close()
+		<-writerDone
+	}()
 	go func() {
+		defer close(writerDone)
 		defer c.Close()
 		var seq uint64
 		var ticks <-chan time.Time

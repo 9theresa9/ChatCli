@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"errors"
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
@@ -25,8 +26,9 @@ func testNode(t *testing.T) *Client {
 	if e != nil {
 		t.Fatal(e)
 	}
-	n := &Client{Files: transfer.New(t.TempDir()), devices: b, guided: true, ln: ln, secure: transport, events: make(chan Event, 32), slots: make(chan struct{}, 5), done: make(chan struct{})}
-	go n.accept(ln, false)
+	n := &Client{Files: transfer.New(t.TempDir()), devices: b, guided: true, ln: ln, secure: transport, events: make(chan Event, 32), slots: make(chan struct{}, 5)}
+	n.ctx, n.cancel = context.WithCancel(context.Background())
+	n.startAccept(ln, false)
 	t.Cleanup(n.Close)
 	return n
 }
@@ -149,5 +151,90 @@ func TestNearbyWithoutDiscovery(t *testing.T) {
 	n := testNode(t)
 	if list, failed := n.Nearby(time.Now()); list != nil || failed {
 		t.Fatalf("inactive discovery returned %v, failed=%v", list, failed)
+	}
+}
+
+func TestShutdownDrainsHandshakes(t *testing.T) {
+	for _, phase := range []string{"noise", "hello", "outbound"} {
+		t.Run(phase, func(t *testing.T) {
+			n, peer := testNode(t), testNode(t)
+			if !n.Authorize(hint(peer), time.Now()) {
+				t.Fatal("authorize")
+			}
+			switch phase {
+			case "noise":
+				c, err := net.Dial("tcp4", n.ln.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				eventuallyRoom(t, func() bool { return len(n.slots) == 1 })
+			case "hello":
+				c, _, err := peer.secure.Authenticate(t.Context(), nil, n.ln.Addr().String(), n.devices.Self, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				c.SetReadDeadline(time.Now().Add(3 * time.Second))
+				if _, err := c.Read(make([]byte, 64)); err != nil {
+					t.Fatal(err)
+				}
+			case "outbound":
+				addr := peer.Address()
+				peer.mu.Lock()
+				defer peer.mu.Unlock()
+				if got := n.Connect(addr); got != "Connecting..." {
+					t.Fatal(got)
+				}
+			}
+			finished := make(chan struct{})
+			go func() { n.Close(); close(finished) }()
+			select {
+			case <-finished:
+			case <-time.After(2 * time.Second):
+				t.Fatal("shutdown blocked on unresponsive peer")
+			}
+			if len(n.slots) != 0 || n.Current() != nil || n.Connect(n.Address()) != "Client closed" {
+				t.Fatal("client accepted work after shutdown or leaked a slot")
+			}
+		})
+	}
+}
+
+func TestNetworkSnapshotsDuringSwitch(t *testing.T) {
+	n, err := Open(Config{Simulation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				n.Address()
+				n.LAN()
+				n.Nearby(time.Now())
+				n.Connect("invalid")
+			}
+		}
+	}()
+	n.mu.Lock()
+	n.ln = &alternateListener{n.ln}
+	n.lan = true
+	n.mu.Unlock()
+	result := n.SwitchMode("127.0.0.1")
+	close(stop)
+	<-done
+	if result != "" || n.LAN() {
+		t.Fatal("listener handover", result)
+	}
+	n.Close()
+	if n.SwitchMode("127.0.0.1") != "Client closed" {
+		t.Fatal("allowed mode switch after close")
 	}
 }

@@ -80,7 +80,7 @@ func (r *Radar) Revoke() {
 	r.nearby = nil
 	r.failed = true
 	r.mu.Unlock()
-	r.Close()
+	r.stop()
 }
 
 func (r *Radar) Paused() bool {

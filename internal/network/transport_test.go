@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWire(t *testing.T) {
@@ -111,7 +112,7 @@ func TestLegacyNegotiation(t *testing.T) {
 		}
 		result <- e
 	}()
-	c, _, e := current.Authenticate(nil, ln.Addr().String(), old.Self, nil)
+	c, _, e := current.Authenticate(t.Context(), nil, ln.Addr().String(), old.Self, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -124,5 +125,15 @@ func TestLegacyNegotiation(t *testing.T) {
 	}
 	if e = <-result; e != nil {
 		t.Fatal(e)
+	}
+}
+
+type deadlineFailure struct{ net.Conn }
+
+func (deadlineFailure) SetDeadline(time.Time) error { return net.ErrClosed }
+
+func TestHelloRequiresDeadline(t *testing.T) {
+	if _, err := Exchange(deadlineFailure{}, 1); err != net.ErrClosed {
+		t.Fatal(err)
 	}
 }

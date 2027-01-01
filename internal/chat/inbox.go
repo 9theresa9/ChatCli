@@ -136,11 +136,11 @@ func (n *Client) reconnect() {
 	defer tick.Stop()
 	for {
 		select {
-		case <-n.done:
+		case <-n.ctx.Done():
 			return
 		case now := <-tick.C:
-			nearby, failed := n.radar.List(now)
-			if failed && n.radar.Paused() {
+			nearby, failed := n.Nearby(now)
+			if failed && n.WiFiPaused() {
 				n.pauseWiFi()
 				n.emit(Event{Kind: Notice, Text: "Wi-Fi paused. Lock and choose the network again."})
 				return
@@ -149,20 +149,20 @@ func (n *Client) reconnect() {
 				if n.Self() >= c.ID || !c.Valid(now) {
 					continue
 				}
-				endpoint, want, e := network.Target(c.Addr, n.lan)
+				endpoint, want, e := network.Target(c.Addr, n.LAN())
 				if e != nil || want.String() != c.ID {
 					continue
 				}
 				n.mu.Lock()
-				if !n.radar.Paused() && n.known[c.ID] && n.sessions[c.ID] == nil && !n.dialing[c.ID] {
+				if n.ctx.Err() == nil && !n.radar.Paused() && n.known[c.ID] && n.sessions[c.ID] == nil && !n.dialing[c.ID] {
 					select {
 					case n.slots <- struct{}{}:
 						n.dialing[c.ID] = true
 						local := &net.TCPAddr{IP: n.ln.Addr().(*net.TCPAddr).IP}
-						go func() {
+						n.workers.Go(func() {
 							defer func() { n.mu.Lock(); delete(n.dialing, c.ID); n.mu.Unlock() }()
 							n.run(nil, endpoint, want, local, 0)
-						}()
+						})
 					default:
 					}
 				}
@@ -235,7 +235,7 @@ func (n *Client) startDiscovery(a network.Adapter, ip, trusted string) error {
 		return fmt.Errorf("Cannot change networks while busy")
 	}
 	select {
-	case <-n.done:
+	case <-n.ctx.Done():
 		return denied
 	default:
 	}
@@ -259,6 +259,6 @@ func (n *Client) startDiscovery(a network.Adapter, ip, trusted string) error {
 	old.Close()
 	n.workers.Add(1)
 	go n.reconnect()
-	go n.accept(ln, n.lan)
+	n.startAccept(ln, n.lan)
 	return nil
 }

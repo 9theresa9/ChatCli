@@ -266,7 +266,7 @@ func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 			delay = 3 * time.Millisecond
 		}
 		select {
-		case <-n.done:
+		case <-n.ctx.Done():
 			return
 		case <-time.After(delay):
 		}

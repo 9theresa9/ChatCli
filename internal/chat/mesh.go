@@ -116,7 +116,7 @@ func (r *Room) Confirm(id string) bool {
 func (r *Room) Start(a network.Adapter) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.listener != nil {
+	if r.ctx.Err() != nil || r.listener != nil {
 		return denied
 	}
 	ip := "127.0.0.1"
@@ -146,7 +146,7 @@ func (r *Room) Close() error {
 }
 func (r *Room) shutdown() {
 	r.mu.Lock()
-	close(r.done)
+	r.cancel()
 	r.permit = ""
 	if r.listener != nil {
 		r.listener.Close()
@@ -191,7 +191,7 @@ func (r *Room) seek() {
 	defer tick.Stop()
 	for {
 		select {
-		case <-r.done:
+		case <-r.ctx.Done():
 			return
 		case now := <-tick.C:
 			attempt++
@@ -269,7 +269,7 @@ func (r *Room) attach(id string, c net.Conn, remote roster, joiner bool, color i
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	select {
-	case <-r.done:
+	case <-r.ctx.Done():
 		return roster{}, false
 	default:
 	}
@@ -311,7 +311,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 	if first {
 		defer func() { r.mu.Lock(); delete(r.dialing, want.String()); r.mu.Unlock() }()
 	}
-	c, id, e := r.transport.Authenticate(raw, addr, want, &net.TCPAddr{IP: r.adapter.IP})
+	c, id, e := r.transport.Authenticate(r.ctx, raw, addr, want, &net.TCPAddr{IP: r.adapter.IP})
 	if e != nil {
 		return
 	}
@@ -406,7 +406,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 			delay = 2 * time.Millisecond
 		}
 		select {
-		case <-r.done:
+		case <-r.ctx.Done():
 			return
 		case <-time.After(delay):
 		}

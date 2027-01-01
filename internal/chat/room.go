@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -68,7 +69,8 @@ type Room struct {
 	colors      map[string]int
 	dialing     map[string]bool
 	slots       chan struct{}
-	done        chan struct{}
+	ctx         context.Context
+	cancel      context.CancelFunc
 	closeOnce   sync.Once
 	closeErr    error
 	wg          sync.WaitGroup
@@ -143,7 +145,7 @@ func HasRoom(dir string) bool {
 // An encrypted group identity never imports or replaces the legacy device.key.
 func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 	path := filepath.Join(dir, "room.db")
-	r := &Room{peers: make(map[string]net.Conn), colors: make(map[string]int), dialing: make(map[string]bool), slots: make(chan struct{}, 16), done: make(chan struct{})}
+	r := &Room{peers: make(map[string]net.Conn), colors: make(map[string]int), dialing: make(map[string]bool), slots: make(chan struct{}, 16)}
 	var e error
 	if create {
 		if e = os.MkdirAll(dir, 0700); e != nil {
@@ -213,6 +215,7 @@ func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 	if e != nil {
 		return nil, e
 	}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
 	ok = true
 	return r, nil
 }

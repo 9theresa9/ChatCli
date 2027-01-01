@@ -31,6 +31,7 @@ type subscription struct {
 	status string
 }
 type office struct {
+	ctx  context.Context
 	mu   sync.Mutex
 	key  crypto.PrivKey
 	http *http.Client
@@ -38,7 +39,7 @@ type office struct {
 }
 
 func (n *Client) initOffice(key crypto.PrivKey) error {
-	o := &office{key: key, http: mailbox.NewTransport(), subs: make(map[string]*subscription)}
+	o := &office{ctx: n.ctx, key: key, http: mailbox.NewTransport(), subs: make(map[string]*subscription)}
 	n.office = o
 	for id := range n.known {
 		var c consent
@@ -62,7 +63,7 @@ func (o *office) replace(id string, c consent) {
 		delete(o.subs, id)
 	}
 	if c.Origin != "" {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(o.ctx)
 		state := "Waiting for both devices to enable the same mailbox."
 		if c.Ready {
 			state = "Mailbox enabled"
@@ -189,7 +190,7 @@ func (n *Client) dispatch() {
 	defer tick.Stop()
 	for {
 		select {
-		case <-n.done:
+		case <-n.ctx.Done():
 			return
 		case <-tick.C:
 		}

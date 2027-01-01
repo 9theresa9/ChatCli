@@ -74,7 +74,7 @@ func (n *Client) activate(s *session, selection uint64) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	select {
-	case <-n.done:
+	case <-n.ctx.Done():
 		return false
 	default:
 	}
@@ -121,7 +121,6 @@ func (n *Client) activate(s *session, selection uint64) bool {
 		n.focus = s.id
 		n.active = s
 	}
-	n.workers.Add(1)
 	n.revision.Add(1)
 	return true
 }

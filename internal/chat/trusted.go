@@ -11,27 +11,30 @@ func (n *Client) RememberWiFi(enable bool) string {
 	if n.vault == nil {
 		return "Unlock private chats first."
 	}
+	n.mu.Lock()
+	lan, radar, adapter := n.lan, n.radar, n.adapter
+	n.mu.Unlock()
 	if !enable {
 		if n.vault.Update(func(t *history.Tx) error { return t.Remove(remembered) }) != nil {
 			return "Cannot remove network permission."
 		}
-		n.radar.Revoke()
-		if n.WiFiPaused() {
+		radar.Revoke()
+		if radar.Paused() {
 			n.pauseWiFi()
 		}
 		return "Auto-connect off. Use /home then /lock before choosing Wi-Fi again."
 	}
-	if !n.lan || n.radar == nil || n.WiFiPaused() {
+	if !lan || radar == nil || radar.Paused() {
 		return "Choose Wi-Fi with /wifi first."
 	}
-	id := n.adapter.NetworkID()
+	id := adapter.NetworkID()
 	if id == "" {
 		return "Cannot identify a protected Wi-Fi network. Auto-connect unavailable."
 	}
 	if n.vault.Update(func(t *history.Tx) error { return t.Put(remembered, id) }) != nil {
 		return "Cannot save network permission."
 	}
-	n.radar.Guard(id)
+	radar.Guard(id)
 	return "Wi-Fi remembered. Unlock to reconnect. /remember off to revoke."
 }
 func (n *Client) restoreNetwork(join func(*Client, string) error) {

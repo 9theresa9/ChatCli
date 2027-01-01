@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/identity"
@@ -65,7 +66,7 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	if err != nil {
 		return nil, fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
-	n := &Client{dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, background: cfg.Background, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16), done: make(chan struct{})}
+	n := &Client{dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, background: cfg.Background, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16)}
 
 	if !cfg.Simulation {
 		n.vault, err = openPrivate(dir, n.Self(), cfg.Pass)
@@ -102,6 +103,7 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 		n.radar = r
 
 	}
+	n.ctx, n.cancel = context.WithCancel(context.Background())
 	if n.vault != nil {
 		if e := n.initOffice(key); e != nil {
 			n.Close()
@@ -112,7 +114,7 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 		n.workers.Add(1)
 		go n.reconnect()
 	}
-	go n.accept(ln, n.lan)
+	n.startAccept(ln, n.lan)
 	if cfg.ContactsOnly {
 		n.restoreNetwork(join)
 	}
@@ -163,7 +165,8 @@ type Client struct {
 	lan              bool
 	events           chan Event
 	slots            chan struct{}
-	done             chan struct{}
+	ctx              context.Context
+	cancel           context.CancelFunc
 	mu               sync.Mutex
 	active           *session
 	focusVersion     uint64 // guarded by mu, advanced by manual dials and explicit selections
@@ -175,7 +178,7 @@ func (n *Client) current() *session { n.mu.Lock(); defer n.mu.Unlock(); return n
 func (n *Client) Close()            { n.closeOnce.Do(n.shutdown) }
 func (n *Client) shutdown() {
 	n.mu.Lock()
-	close(n.done)
+	n.cancel()
 	n.office.stop()
 	if n.radar != nil {
 		n.radar.Close()
@@ -210,8 +213,13 @@ func (n *Client) emit(e Event) {
 	}
 	select {
 	case n.events <- e:
-	case <-n.done:
+	case <-n.ctx.Done():
 	}
+}
+
+// Called during initialization or under mu before shutdown begins.
+func (n *Client) startAccept(ln net.Listener, lan bool) {
+	n.workers.Go(func() { n.accept(ln, lan) })
 }
 
 func (n *Client) accept(ln net.Listener, lan bool) {
@@ -222,14 +230,14 @@ func (n *Client) accept(ln net.Listener, lan bool) {
 		}
 		n.mu.Lock()
 		source := c.RemoteAddr().(*net.TCPAddr).IP
-		if ln != n.ln || (n.guided && (!n.adapter.Accepts(source) || n.radar.Paused())) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
+		if n.ctx.Err() != nil || ln != n.ln || (n.guided && (!n.adapter.Accepts(source) || n.radar.Paused())) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
 			n.mu.Unlock()
 			c.Close()
 			continue
 		}
 		select {
 		case n.slots <- struct{}{}:
-			go n.run(c, "", "", nil, 0)
+			n.workers.Go(func() { n.run(c, "", "", nil, 0) })
 		default:
 			c.Close()
 		}
@@ -238,13 +246,13 @@ func (n *Client) accept(ln net.Listener, lan bool) {
 }
 
 func (n *Client) Connect(addr string) string {
-	if n.guided {
-		n.mu.Lock()
-		pinned := n.permit.Addr == addr
-		n.mu.Unlock()
-		if !pinned {
-			return "Unconfirmed address"
-		}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.ctx.Err() != nil {
+		return "Client closed"
+	}
+	if n.guided && n.permit.Addr != addr {
+		return "Unconfirmed address"
 	}
 	endpoint, id, err := network.Target(addr, n.lan)
 	if err != nil {
@@ -253,8 +261,6 @@ func (n *Client) Connect(addr string) string {
 		}
 		return "Invalid address. Ask for a fresh /addr (private IPv4 only)"
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	if !n.approvedLocked(id.String()) {
 		return "Untrusted. Verify full ID out of band before /trust"
 	}
@@ -272,7 +278,7 @@ func (n *Client) Connect(addr string) string {
 			n.focusVersion++
 			selection = n.focusVersion
 		}
-		go n.run(nil, endpoint, id, local, selection)
+		n.workers.Go(func() { n.run(nil, endpoint, id, local, selection) })
 		return "Connecting..."
 	default:
 		return "Busy"
@@ -283,7 +289,7 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 	defer func() { <-n.slots }()
 
 	outbound := raw == nil
-	c, id, err := n.secure.Authenticate(raw, endpoint, want, local)
+	c, id, err := n.secure.Authenticate(n.ctx, raw, endpoint, want, local)
 	if err != nil {
 		n.emit(Event{Text: err.Error()})
 		return
@@ -302,7 +308,6 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 	if !n.activate(s, selection) {
 		return
 	}
-	defer n.workers.Done()
 	defer func() {
 		n.mu.Lock()
 		if n.active == s {
@@ -334,6 +339,8 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 }
 
 func (n *Client) Address() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	a := n.ln.Addr().(*net.TCPAddr)
 	return fmt.Sprintf("/ip4/%s/tcp/%d/p2p/%s", a.IP, a.Port, n.Self())
 }
@@ -351,6 +358,9 @@ func (n *Client) SwitchMode(ip string) string {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.ctx.Err() != nil {
+		return "Client closed"
+	}
 	if len(n.slots) != 0 || n.active != nil {
 		return "Busy. Disconnect or wait for pending connections first"
 	}
@@ -364,7 +374,7 @@ func (n *Client) SwitchMode(ip string) string {
 	old := n.ln
 	n.ln, n.lan = next, lan
 	old.Close()
-	go n.accept(next, lan)
+	n.startAccept(next, lan)
 	return ""
 }
 
@@ -381,10 +391,10 @@ func (n *Client) Current() *Online {
 }
 
 func (n *Client) Self() string               { return n.devices.Self.String() }
-func (n *Client) LAN() bool                  { return n.lan }
+func (n *Client) LAN() bool                  { n.mu.Lock(); defer n.mu.Unlock(); return n.lan }
 func (n *Client) Snapshot() identity.Profile { return n.devices.Snapshot() }
 func (n *Client) Events() <-chan Event       { return n.events }
-func (n *Client) Done() <-chan struct{}      { return n.done }
+func (n *Client) Done() <-chan struct{}      { return n.ctx.Done() }
 func (n *Client) Nearby(now time.Time) ([]network.Candidate, bool) {
 	n.mu.Lock()
 	radar := n.radar

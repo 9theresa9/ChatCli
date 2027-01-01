@@ -94,6 +94,7 @@ func parseBeacon(data []byte, src net.IP, a Adapter, self string, now time.Time)
 type Radar struct {
 	trusted string
 	once    sync.Once
+	worker  sync.WaitGroup
 	done    chan struct{}
 	rx, tx  *net.UDPConn
 	dst     *net.UDPAddr
@@ -104,6 +105,11 @@ type Radar struct {
 }
 
 func (r *Radar) Close() {
+	r.stop()
+	r.worker.Wait()
+}
+
+func (r *Radar) stop() {
 	r.once.Do(func() {
 		close(r.done)
 		r.rx.Close()
@@ -207,7 +213,7 @@ func discover(a Adapter, self string, port, color int, group bool, trusted strin
 	}
 
 	data := []byte(fmt.Sprintf("ChatCli-LAN/1 %s %d %d", self, port, color))
-	go r.loop(a, self, data)
+	r.worker.Go(func() { r.loop(a, self, data) })
 	return r, nil
 }
 
