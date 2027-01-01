@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/9theresa9/ChatCli/internal/transfer"
 	"maps"
 	"net"
 	"os"
@@ -15,9 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/9theresa9/ChatCli/internal/extension"
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
+	"github.com/9theresa9/ChatCli/internal/transfer"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -51,6 +52,7 @@ type Post struct {
 	Signature                           []byte
 }
 type Room struct {
+	extensions  *extension.Registry
 	Files       *transfer.Hub
 	mu          sync.Mutex
 	store       *history.Store
@@ -283,6 +285,14 @@ func (r *Room) Remove(id string) error {
 func (p Post) valid() bool {
 	return p.Seq != 0 && p.Color >= 1 && p.Color <= 10 && textsafe.Printable(p.Text, network.MaxText) && verifyRoom(p.Author, p.bytes(), p.Signature)
 }
+
+// SetExtensions attaches the session observers before discovery starts.
+func (r *Room) SetExtensions(registry *extension.Registry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.extensions = registry
+}
+
 func (r *Room) record(p Post) error {
 	l := r.meta.List
 	if p.Group != l.Group || !l.allows(p.Author, p.Version) || !l.allows(r.self, p.Version) {
@@ -316,6 +326,7 @@ func (r *Room) record(p Post) error {
 		return e
 	}
 	r.seq = r.store.LocalSeq()
+	r.extensions.Publish(r.ctx, extension.Message{ID: l.Group, Room: true, Outgoing: p.Author == r.self, At: time.Now()})
 	return nil
 }
 func (r *Room) corrupt() error {

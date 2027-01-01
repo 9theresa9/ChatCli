@@ -1,18 +1,19 @@
 package ui
 
 import (
-	tea "charm.land/bubbletea/v2"
-	"github.com/9theresa9/ChatCli/internal/chat"
-
-	"github.com/9theresa9/ChatCli/internal/network"
-
 	"strconv"
 	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/9theresa9/ChatCli/internal/chat"
+	"github.com/9theresa9/ChatCli/internal/extension"
+	"github.com/9theresa9/ChatCli/internal/network"
 )
 
 const adapterWarning = "Some adapters could not be listed. Check network settings."
 
 type launch struct {
+	extensions           *extension.Registry
 	owner                *Session
 	hosted               bool
 	pass                 []byte

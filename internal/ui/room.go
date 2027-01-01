@@ -129,6 +129,10 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return u, m.pathKey(v, u.room.Files)
 			}
 			if name, handled := m.slash(v, u.actions()); handled {
+				if result, ok := m.custom(name); ok {
+					m.overlay = result
+					return u, nil
+				}
 				if name == "/room" || strings.HasPrefix(name, "/room ") {
 					slot, ok := roomNumber(name)
 					switch {
@@ -353,6 +357,7 @@ func (u *roomUI) unlock() {
 		u.note = "Cannot unlock. Check your passphrase, files and other sessions."
 		return
 	}
+	r.SetExtensions(u.editor.extensions)
 	u.room = r
 	u.first = r.Count()
 	u.page = action

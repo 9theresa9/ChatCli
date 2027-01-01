@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/9theresa9/ChatCli/internal/extension"
 )
 
 type actionItem struct{ name, description string }
@@ -22,20 +23,30 @@ func (u *roomUI) actions() []actionItem {
 	if u.started && u.snapshot.Self == u.snapshot.Owner {
 		items = append(items, actionItem{"/invite", "Invite someone"})
 	}
-	return append(items, chatActions...)
+	return u.editor.withCustom(append(items, chatActions...))
 }
+func (m *model) withCustom(items []actionItem) []actionItem {
+	items = items[:len(items):len(items)]
+	if m.console != nil {
+		for _, c := range m.extensions.Commands() {
+			items = append(items, actionItem{c.Name, c.Usage})
+		}
+	}
+	return items
+}
+
 func (m *model) actions() []actionItem {
 	if m.console != nil && m.Client != nil && m.Persistent() {
 		base := append([]actionItem{{"/wifi", "Enable Wi-Fi or pair"}, {"/remember", "Trust current Wi-Fi on unlock"}}, chatActions...)
 		if m.easy == nil {
 			base = advancedActions
 		}
-		return append([]actionItem{{"/lock", "Lock private chats"}, {"/chats", "List or select with N"}, {"/mailbox", "Opt in with a verified contact"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...)
+		return m.withCustom(append([]actionItem{{"/lock", "Lock private chats"}, {"/chats", "List or select with N"}, {"/mailbox", "Opt in with a verified contact"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...))
 	}
 	if m.easy == nil {
-		return advancedActions
+		return m.withCustom(advancedActions)
 	}
-	return chatActions
+	return m.withCustom(chatActions)
 }
 
 func (m *model) matches(items []actionItem) ([]actionItem, bool) {
@@ -44,8 +55,12 @@ func (m *model) matches(items []actionItem) ([]actionItem, bool) {
 		return nil, false
 	}
 	var result []actionItem
+	reserved := extension.Reserved(q)
 	for _, item := range items {
-		if strings.HasPrefix(item.name, q) {
+		if item.name == q {
+			return []actionItem{item}, true
+		}
+		if strings.HasPrefix(item.name, q) && (!reserved || extension.Reserved(item.name)) {
 			result = append(result, item)
 		}
 	}
