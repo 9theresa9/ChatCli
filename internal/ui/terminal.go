@@ -21,6 +21,7 @@ import (
 // Session is leased to one terminal at a time. Only private clients survive
 // detachment. The process owner calls Close after the lease ends.
 type Session struct {
+	alerts     *alerts
 	Extensions *extension.Registry
 	private    *chat.Client
 	unlocked   atomic.Bool
@@ -44,6 +45,8 @@ func (s *Session) Close() error {
 }
 
 type Options struct {
+	alerts                       *alerts
+	Bell, Desktop                Notifier
 	Extensions                   *extension.Registry
 	session                      *Session
 	display                      func(tea.Model) error
@@ -56,6 +59,14 @@ func Run(o Options) error {
 	if err := o.Detect(); err != nil {
 		return err
 	}
+	if err := o.initAlerts(); err != nil {
+		return err
+	}
+	if o.Bell == nil {
+		o.Bell = terminalBell
+	}
+	o.alerts.attach(o.Bell)
+	defer o.alerts.attach(nil)
 	direct := o.Advanced || o.Line || o.LAN != ""
 	if !term.IsTerminal(os.Stdin.Fd()) {
 		if !o.Line {
@@ -72,6 +83,15 @@ func Run(o Options) error {
 func (s *Session) Attach(o Options, display func(tea.Model) error) error {
 	o.session = s
 	o.Extensions = s.Extensions
+	if s.alerts == nil {
+		if err := o.initAlerts(); err != nil {
+			return err
+		}
+		s.Extensions, s.alerts = o.Extensions, o.alerts
+	}
+	o.alerts = s.alerts
+	o.alerts.attach(o.Bell)
+	defer o.alerts.attach(nil)
 	o.display = display
 	if s.private != nil {
 		gate := &launcher{launch: &launch{dir: o.Dir, plain: o.Plain, hosted: true}, resume: s.private}
@@ -108,7 +128,7 @@ func interact(o Options, direct bool) error {
 	}()
 	notice := ""
 	for {
-		l := &launch{extensions: o.Extensions, owner: o.session, hosted: o.session != nil, background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
+		l := &launch{alerts: o.alerts, extensions: o.Extensions, owner: o.session, hosted: o.session != nil, background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
 		notice = ""
 		app := &launcher{launch: l}
 		var initial *privatePrompt
@@ -195,7 +215,7 @@ func run(o Options, l *launch) error {
 		defer n.Close()
 	}
 	o.session.set(l.background)
-	u := &console{extensions: o.Extensions, hosted: o.session != nil, dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
+	u := &console{alerts: o.alerts, extensions: o.Extensions, hosted: o.session != nil, dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
 	if o.Line {
 		return u.lines()
 	}
@@ -407,7 +427,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if m.easy == nil {
 						m.overlay = help
 					} else {
-						m.overlay = "  /home Go home    /quit Quit    // Send a slash\n" + replyHelp + "\n" + searchHelp
+						m.overlay = "  /home Go home    /quit Quit    // Send a slash\n" + replyHelp + "\n" + searchHelp + "\n" + notifyHelp
 					}
 				default:
 					if m.easy == nil {

@@ -191,7 +191,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "/quit", "/exit":
 					return u, tea.Quit
 				case "/help":
-					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp + "\n" + searchHelp
+					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp + "\n" + searchHelp + "\n" + notifyHelp
 				case "/members":
 					u.page = members
 				case "/invite":

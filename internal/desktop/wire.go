@@ -26,6 +26,7 @@ type input struct {
 	Size  *tea.WindowSizeMsg
 }
 type response struct {
+	Bell   bool `json:",omitempty"`
 	Status string
 	Screen string
 	Cursor *tea.Cursor

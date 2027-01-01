@@ -55,7 +55,7 @@ func (a *launcher) openSlot(slot int) tea.Cmd {
 	a.prompt = false
 	a.child = &roomUI{
 		dir: a.dir, slot: slot, fresh: !exists, private: a.background,
-		editor: model{console: &console{extensions: a.extensions, hosted: a.hosted, name: a.companion, plain: a.plain},
+		editor: model{console: &console{alerts: a.alerts, extensions: a.extensions, hosted: a.hosted, name: a.companion, plain: a.plain},
 			width: max(1, a.width), height: max(1, a.height)},
 	}
 	return a.child.Init()

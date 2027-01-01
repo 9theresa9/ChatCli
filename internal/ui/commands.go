@@ -15,6 +15,7 @@ import (
 )
 
 type console struct {
+	alerts     *alerts
 	extensions *extension.Registry
 	hosted     bool
 	dir        string
@@ -48,11 +49,14 @@ func (u *console) format(e chat.Event) string {
 
 func suffix(id string) string { return id[len(id)-8:] }
 
-const help = "/lan [private IPv4]  /local  /addr  /status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID\n/history [N]   " + replyHelp + "\n" + searchHelp
+const help = "/lan [private IPv4]  /local  /addr  /status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID\n/history [N]   " + replyHelp + "\n" + searchHelp + "\n" + notifyHelp
 
 func (u *console) custom(line string) (string, bool) {
 	if u == nil {
 		return "", false
+	}
+	if result, ok := u.alerts.command(line); ok {
+		return result, true
 	}
 	text, handled, err := u.extensions.Run(context.Background(), strings.TrimSpace(line))
 	if err == context.DeadlineExceeded {

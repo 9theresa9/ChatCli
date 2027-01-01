@@ -50,6 +50,20 @@ func (d *display) read() {
 	}
 }
 
+// Bell events share the display queue so only the renderer writes frames.
+type bell struct{}
+
+func (d *display) ring(ctx context.Context) error {
+	select {
+	case d.events <- bell{}:
+		return nil
+	case <-d.ctx.Done():
+		return d.ctx.Err()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 type page struct {
 	tea.Model
 	d     *display
@@ -58,6 +72,12 @@ type page struct {
 }
 
 func (p *page) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(bell); ok {
+		if send(p.d.conn, response{Bell: true}) != nil {
+			p.d.cancel()
+		}
+		return p, nil
+	}
 	if _, ok := msg.(tea.WindowSizeMsg); ok {
 		p.ready = true
 	}
@@ -106,7 +126,7 @@ func attach(ctx context.Context, s *ui.Session, c net.Conn, dir string, r reques
 	defer cancel()
 	d := &display{ctx: ctx, cancel: cancel, conn: c, events: make(chan tea.Msg, 32), size: tea.WindowSizeMsg{Width: 80, Height: 24}}
 	go d.read()
-	err := s.Attach(ui.Options{Dir: dir, Plain: r.Plain, Still: r.Still}, d.show)
+	err := s.Attach(ui.Options{Bell: d.ring, Dir: dir, Plain: r.Plain, Still: r.Still}, d.show)
 	if err == nil || ctx.Err() != nil {
 		send(c, response{Status: "detached"})
 	} else {
@@ -149,6 +169,9 @@ func (t *terminal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				t.err = errors.New(m.Status)
 			}
 			return t, tea.Quit
+		}
+		if m.Bell {
+			return t, tea.Batch(tea.Raw("\a"), t.read)
 		}
 		t.view = tea.NewView(m.Screen)
 		t.view.AltScreen = true
