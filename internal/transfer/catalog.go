@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"errors"
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/history"
 	"strconv"
@@ -20,12 +21,26 @@ func Archived(dir string, s *history.Store, group bool) *Hub {
 func (h *Hub) Focus(peer string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.group && h.scope != peer {
-		h.scope = peer
-		h.saved = ""
-		h.note = ""
-		return h.restore()
+	return h.focusLocked(peer)
+}
+
+// A queued send can resume from its own archive when selected again.
+// Never abandon an accepted receive or an upload outside the hub lock.
+func (h *Hub) focusLocked(peer string) error {
+	if h.group || h.scope == peer {
+		return nil
 	}
+	if j := h.active; j != nil && (j.uploading || j.confirmed && (j.incoming || !h.durable())) {
+		return errors.New("Transfer busy. Finish or cancel before switching contacts.")
+	}
+	scope, active, note := h.scope, h.active, h.note
+	h.scope, h.active, h.note = peer, nil, ""
+	if err := h.restore(); err != nil {
+		h.scope, h.active, h.note = scope, active, note
+		return err
+	}
+	clear(h.links)
+	h.temporary, h.tempName, h.saved = nil, "", ""
 	return nil
 }
 func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte, created int64) (int, error) {

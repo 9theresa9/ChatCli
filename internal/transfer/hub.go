@@ -64,12 +64,14 @@ func New(dir string) *Hub { return &Hub{dir: dir, links: make(map[*Link]bool)} }
 func (h *Hub) Attach(id string) *Link {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.group && h.scope != id {
-		h.scope = id
-		h.note = ""
-		h.saved = ""
-	}
 	l := &Link{h: h, peer: id}
+	if !h.group && h.scope != id {
+		// A late connection cannot switch an explicitly selected archive
+		// or join another private link's transfer.
+		if h.durable() || len(h.links) != 0 || h.focusLocked(id) != nil {
+			return l
+		}
+	}
 	h.links[l] = true
 	h.invite(l)
 	return l
