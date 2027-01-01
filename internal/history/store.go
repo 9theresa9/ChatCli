@@ -1,5 +1,5 @@
-// Package history stores opaque, authenticated records. The room serializes index
-// access. Independent catalog transactions use bbolt View and Update.
+// Package history stores opaque, authenticated records. Independent catalog
+// transactions use bbolt View and Update. Index operations also own the cache.
 package history
 
 import (
@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,6 +24,8 @@ const bucket = "ChatCli/room/v1"
 var ErrLocked = errors.New("Wrong passphrase or damaged history")
 
 type Store struct {
+	// Protect index state across commits, and key users outside transactions.
+	mu    sync.RWMutex
 	db    *bolt.DB
 	key   []byte
 	count uint64
@@ -174,6 +177,8 @@ func (s *Store) SaveMeta(meta []byte) error {
 	})
 }
 func (s *Store) Append(data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.dir.Format != 0 {
 		return ErrLocked
 	}
@@ -191,11 +196,24 @@ func (s *Store) Append(data []byte) error {
 	}
 	return err
 }
-func (s *Store) Close() error { clear(s.key); s.cache = nil; s.dir = directory{}; return s.db.Close() }
+
+// Close drains bbolt transactions before wiping the key. Do not hold mu
+// while closing the DB: index operations may still be completing a commit.
+func (s *Store) Close() error {
+	err := s.db.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.key)
+	s.cache = nil
+	s.dir = directory{}
+	return err
+}
 
 // CheckPass validates an attachment without reopening the database or caching
 // a password. Copy the wrapped key first so Argon2 holds no database lock.
 func (s *Store) CheckPass(pass []byte) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var h [88]byte
 	if err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(bucket))

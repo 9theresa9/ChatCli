@@ -95,3 +95,66 @@ func TestAbortArchiveAndResume(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestCloseDrainsArchiveCommit(t *testing.T) {
+	s, path := newIndexed(t)
+	key := s.key
+	started := make(chan struct{})
+	resume := make(chan struct{})
+	item := entry(1)
+	item.OnAppend = func(tx *Tx) error {
+		close(started)
+		<-resume
+		return tx.Put("fixture", "kept")
+	}
+	written := make(chan error, 1)
+	go func() { written <- s.AppendBatch([]Entry{item}) }()
+	<-started
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	close(resume)
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(key, make([]byte, len(key))) || s.cache != nil || s.dir.Format != 0 {
+		t.Fatal("key or index survived close")
+	}
+	if s.CheckPass([]byte("test passphrase")) || s.Update(func(*Tx) error { return nil }) == nil {
+		t.Fatal("closed store accepted work")
+	}
+	reopened, _, err := Unlock(path, []byte("test passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err := reopened.Check(0, item.Author, item.Seq); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	err = reopened.View(func(tx *Tx) error { _, err := tx.Get("fixture", &got); return err })
+	if err != nil || got != "kept" {
+		t.Fatalf("lost transaction: %q %v", got, err)
+	}
+}
+
+func TestCloseDuringArchiveRead(t *testing.T) {
+	s, _ := newIndexed(t)
+	if err := s.Update(func(tx *Tx) error { return tx.Put("fixture", "value") }); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	closed := make(chan error, 1)
+	go func() { <-started; closed <- s.Close() }()
+	var got string
+	err := s.View(func(tx *Tx) error {
+		close(started)
+		_, err := tx.Get("fixture", &got)
+		return err
+	})
+	if closeErr := <-closed; closeErr != nil || err != nil || got != "value" {
+		t.Fatal(got, err, closeErr)
+	}
+}

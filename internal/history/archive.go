@@ -30,6 +30,9 @@ type shard struct {
 	path string
 	size int64
 }
+
+// Tx and its key access are valid only within the View or Update callback.
+// Use the supplied Tx rather than re-entering Store from a transaction.
 type Tx struct {
 	s      *Store
 	bucket *bolt.Bucket

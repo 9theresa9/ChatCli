@@ -27,8 +27,8 @@ type directory struct {
 type block [256 * 8]byte
 type pages map[uint64]*block
 
-func (s *Store) Count() int       { return int(s.count) }
-func (s *Store) LocalSeq() uint64 { return s.dir.Local }
+func (s *Store) Count() int       { s.mu.RLock(); defer s.mu.RUnlock(); return int(s.count) }
+func (s *Store) LocalSeq() uint64 { s.mu.RLock(); defer s.mu.RUnlock(); return s.dir.Local }
 func msgKey(i uint64) string      { return "msg/" + strconv.FormatUint(i, 10) }
 func nodeKey(n uint64) string     { return "index/" + strconv.FormatUint(n, 10) }
 
@@ -120,6 +120,8 @@ func (s *Store) walk(b *bolt.Bucket, d *directory, author string, seq, insert ui
 	return 0, ErrLocked
 }
 func (s *Store) Lookup(author string, seq uint64) (pos int, found bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	err = s.db.View(func(tx *bolt.Tx) error {
 		n, e := s.walk(tx.Bucket([]byte(bucket)), &s.dir, author, seq, 0, nil)
 		if n != 0 {
@@ -141,12 +143,16 @@ func (s *Store) Check(pos int, author string, seq uint64) error {
 // Index upgrades v1 in a single transaction after verification. Existing
 // ciphertext remains untouched. A failed upgrade leaves the old file usable.
 func (s *Store) Index(decode func([]byte) (Entry, error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.dir.Format == 2 {
 		return nil
 	}
 	return s.commit(nil, decode, true)
 }
 func (s *Store) AppendBatch(entries []Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.dir.Format != 2 || len(entries) == 0 || len(entries) > 1024 {
 		return ErrLocked
 	}
@@ -166,7 +172,7 @@ func (s *Store) commit(entries []Entry, decode func([]byte) (Entry, error), upgr
 		}
 		n := len(entries)
 		if upgrade {
-			n = s.Count()
+			n = int(s.count)
 			if b.Stats().KeyN != n+3 || n > 0 && decode == nil {
 				return ErrLocked
 			}
