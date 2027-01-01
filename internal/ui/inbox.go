@@ -33,6 +33,9 @@ func (u *console) privateCommand(line string) (string, bool) {
 	if len(f) == 0 {
 		return "", false
 	}
+	if f[0] == "/search" {
+		return u.search(line), true
+	}
 	if u.Client == nil || !u.Persistent() {
 		return "", false
 	}
@@ -171,6 +174,10 @@ func (m *model) inboxCommand(line string) bool {
 		return false
 	}
 	cmd := fields[0]
+	if cmd == "/search" {
+		m.overlay = m.search(line)
+		return true
+	}
 	if cmd == "/reply" {
 		_, err := m.reply(line)
 		m.overlay = ""

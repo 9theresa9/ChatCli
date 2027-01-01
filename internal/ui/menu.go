@@ -185,6 +185,10 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 		l.rename(value)
 		return l, nil
 	}
+	if name == "/search" || strings.HasPrefix(name, "/search ") || name == "/reply" || strings.HasPrefix(name, "/reply ") {
+		l.notice = "Open a saved chat or room first."
+		return l, nil
+	}
 	if strings.HasPrefix(name, "/room ") {
 		slot, ok := roomNumber(name)
 		if !ok {

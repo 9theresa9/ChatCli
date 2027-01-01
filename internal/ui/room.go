@@ -31,9 +31,12 @@ const (
 	talking
 	members
 	removing
+	searchUnlock
 )
 
 type roomUI struct {
+	private                       *chat.Client
+	searching                     *roomSearch
 	inbox                         string
 	editor                        model
 	room                          *chat.Room
@@ -104,7 +107,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		u.refresh()
 		return u, u.Init()
 	case tea.PasteMsg:
-		if u.page <= repeatPass || u.page == naming || u.page == customCount {
+		if u.page <= repeatPass || u.page == searchUnlock || u.page == naming || u.page == customCount {
 			m.insert(v.Content)
 		}
 		if u.page == talking {
@@ -113,6 +116,10 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if v.String() == "ctrl+c" || v.String() == "ctrl+d" {
 			return u, tea.Quit
+		}
+		if u.page == searchUnlock {
+			u.searchKey(v)
+			return u, nil
 		}
 		if u.page == restore || u.page == customCount {
 			return u.restoreKey(v)
@@ -132,6 +139,10 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					default:
 						u.switchTo = slot
 					}
+					return u, nil
+				}
+				if name == "/search" || strings.HasPrefix(name, "/search ") {
+					u.search(name)
 					return u, nil
 				}
 				if name == "/reply" || strings.HasPrefix(name, "/reply ") {
@@ -176,7 +187,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "/quit", "/exit":
 					return u, tea.Quit
 				case "/help":
-					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp
+					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp + "\n" + searchHelp
 				case "/members":
 					u.page = members
 				case "/invite":
@@ -449,6 +460,10 @@ func (u *roomUI) View() tea.View {
 	switch u.page {
 	case restore, customCount:
 		return u.restoreView()
+	case searchUnlock:
+		add(fmt.Sprintf("Search room #%d offline. Enter skips this room. Esc cancels.", u.searching.remaining[0]))
+		prompt = "  Passphrase > "
+		m.input = []rune(strings.Repeat("*", len(m.input)))
 	case unlock, repeatPass:
 		prompt = "  Passphrase > "
 		if u.fresh {
