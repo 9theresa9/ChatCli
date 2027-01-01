@@ -350,6 +350,10 @@ func (r *Room) read(i int) (Post, error) {
 func (r *Room) Send(text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.sendLocked(text)
+}
+
+func (r *Room) sendLocked(text string) error {
 	l := r.meta.List
 	if r.ctx.Err() != nil || !textsafe.Printable(text, network.MaxText-len(stampLayout)) {
 		return denied

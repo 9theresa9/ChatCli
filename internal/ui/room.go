@@ -134,6 +134,19 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					return u, nil
 				}
+				if name == "/reply" || strings.HasPrefix(name, "/reply ") {
+					n, body, ok := parseReply(name)
+					if !ok {
+						u.note = replyHelp
+					} else if err := u.room.Reply(n, named(m.name, body)); err != nil {
+						u.note = err.Error()
+					} else {
+						u.note, m.overlay = "", ""
+						u.end, u.offset = 0, 0
+						u.refresh()
+					}
+					return u, nil
+				}
 				if name == "/read" || strings.HasPrefix(name, "/read ") {
 					n, _ := strconv.Atoi(strings.TrimPrefix(name, "/read "))
 					u.note = "Use /read N for a received message on this page."
@@ -163,7 +176,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "/quit", "/exit":
 					return u, tea.Quit
 				case "/help":
-					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp
+					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp
 				case "/members":
 					u.page = members
 				case "/invite":

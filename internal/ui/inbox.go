@@ -29,11 +29,11 @@ func inboxStatus(c *chat.Client) string {
 // Numbers refer to the last explicitly displayed list, even if another
 // conversation receives a message while the user is choosing.
 func (u *console) privateCommand(line string) (string, bool) {
-	if u.Client == nil || !u.Persistent() {
-		return "", false
-	}
 	f := strings.Fields(line)
 	if len(f) == 0 {
+		return "", false
+	}
+	if u.Client == nil || !u.Persistent() {
 		return "", false
 	}
 	switch f[0] {
@@ -167,10 +167,24 @@ const (
 
 func (m *model) inboxCommand(line string) bool {
 	fields := strings.Fields(line)
-	if len(fields) == 0 || !m.Persistent() {
+	if len(fields) == 0 {
 		return false
 	}
 	cmd := fields[0]
+	if cmd == "/reply" {
+		_, err := m.reply(line)
+		m.overlay = ""
+		if err != nil {
+			m.overlay = err.Error()
+		} else {
+			m.history = nil
+			m.refreshInbox()
+		}
+		return true
+	}
+	if !m.Persistent() {
+		return false
+	}
 	contact := cmd == "/chats" || cmd == "/contacts" || cmd == "/chat"
 	if contact && len(fields) == 1 {
 		m.showContacts()
