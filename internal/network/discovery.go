@@ -132,12 +132,16 @@ func (r *Radar) List(now time.Time) ([]Candidate, bool) {
 	return append([]Candidate(nil), live...), r.failed
 }
 
-func (r *Radar) observe(c Candidate) {
+func (r *Radar) observe(c Candidate, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, v := range r.nearby {
 		if v.ID == c.ID {
-			if v.Addr == c.Addr {
+			// parseBeacon constructs the host from the datagram source. A
+			// restart may change its TCP port, never a pinned selection.
+			host, _, _ := strings.Cut(v.Addr, "/tcp/")
+			source, _, _ := strings.Cut(c.Addr, "/tcp/")
+			if host == source || !v.Valid(now) {
 				r.nearby[i] = c
 			}
 			return
@@ -259,8 +263,9 @@ func (r *Radar) loop(a Adapter, self string, data []byte) {
 				r.mu.Unlock()
 				return
 			}
-			if c, ok := parseBeacon(buf[:size], src.IP, a, self, time.Now()); ok {
-				r.observe(c)
+			now := time.Now()
+			if c, ok := parseBeacon(buf[:size], src.IP, a, self, now); ok {
+				r.observe(c, now)
 			}
 		}
 		// Bound packet processing even on a noisy network.

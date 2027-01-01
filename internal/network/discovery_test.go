@@ -25,8 +25,8 @@ func TestFakeDiscoveryAndExpiry(t *testing.T) {
 		t.Fatal("valid hint was rejected")
 	}
 	r := &Radar{}
-	r.observe(c)
-	r.observe(c)
+	r.observe(c, now)
+	r.observe(c, now)
 	if list, _ := r.List(now); len(list) != 1 {
 		t.Fatal("duplicate")
 	}
@@ -86,5 +86,40 @@ func TestRadarCloseInterruptsLoop(t *testing.T) {
 				t.Fatal("discovery did not stop promptly")
 			}
 		})
+	}
+}
+
+func TestDiscoveryPortChangeKeepsSourcePinned(t *testing.T) {
+	other, _, err := identity.Simulation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip, subnet, _ := net.ParseCIDR("192.168.1.1/24")
+	a := Adapter{IP: ip, prefix: subnet}
+	r := &Radar{}
+	now := time.Now()
+	observe := func(source string, port int) Candidate {
+		t.Helper()
+		data := []byte(fmt.Sprintf("ChatCli-LAN/1 %s %d 2", other.Self.String(), port))
+		c, ok := parseBeacon(data, net.ParseIP(source), a, "self", now)
+		if !ok {
+			t.Fatal("bad beacon")
+		}
+		r.observe(c, now)
+		return c
+	}
+	first := observe("192.168.1.2", 5000)
+	pinned, _ := r.List(now)
+	now = now.Add(time.Second)
+	next := observe("192.168.1.2", 5001)
+	now = now.Add(time.Second)
+	observe("192.168.1.3", 5002)
+	if live, _ := r.List(now); len(live) != 1 || live[0] != next || pinned[0] != first {
+		t.Fatal("port not refreshed, selection changed, or source replaced")
+	}
+	now = next.Expires
+	moved := observe("192.168.1.3", 5002)
+	if live, _ := r.List(now); len(live) != 1 || live[0] != moved {
+		t.Fatal("expired address blocked rediscovery")
 	}
 }
