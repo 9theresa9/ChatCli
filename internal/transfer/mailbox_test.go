@@ -191,7 +191,7 @@ func TestDirectRetryDuringMailboxCommit(t *testing.T) {
 		for {
 			h.mu.Lock()
 			j := h.active
-			saving := j != nil && j.peers[j.remote].phase == "saving"
+			saving := j != nil && j.peers[j.remote].phase == phaseSaving
 			h.mu.Unlock()
 			if saving {
 				break
@@ -271,5 +271,91 @@ func TestHostedOfferStopsAfterDecision(t *testing.T) {
 			t.Errorf("%s: emitted stale %s after decision", stage, p.Op)
 		}
 		l.Close()
+	}
+}
+
+func TestDurableOfferAfterPendingReply(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := history.Create(filepath.Join(dir, "private.db"), []byte("test passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	h := Archived(dir, vault, false)
+	if err := h.Focus("peer"); err != nil {
+		t.Fatal(err)
+	}
+	l := h.Attach("peer")
+	defer l.Close()
+	p := Packet{Op: "offer", ID: strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), Name: "first", Size: 1}
+	l.Receive(&p)
+	h.Answer(1, false)
+	if answer, err := h.MailOffer(t.Context(), p); err != nil || answer != "cancel" {
+		t.Fatal("mailbox missed direct decision", answer, err)
+	}
+	path := filepath.Join(dir, "second")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	read, err := h.Prepare(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read()
+	h.Confirm()
+	if reply := l.Next(); reply == nil || reply.Op != "cancel" || reply.ID != p.ID {
+		t.Fatal("new offer overwrote the previous decision", reply)
+	}
+	offer := l.Next()
+	if offer == nil || offer.Op != "offer" || offer.Name != "second" || l.Next() != nil {
+		t.Fatal("queued offer stranded behind a reply or sent twice", offer)
+	}
+	if h.MailResult(offer.ID, "unknown", 0) == nil || h.MailResult(offer.ID, "Queued", 0) == nil {
+		t.Fatal("invalid mailbox state accepted")
+	}
+	l.Close()
+	reconnected := h.Attach("peer")
+	defer reconnected.Close()
+	if retry := reconnected.Next(); retry == nil || retry.ID != offer.ID || retry.Op != "offer" {
+		t.Fatal("disconnect lost durable offer", retry)
+	}
+	h.Cancel()
+	if reply := reconnected.Next(); reply == nil || reply.Op != "cancel" || reconnected.Next() != nil {
+		t.Fatal("cancelled offer retried", reply)
+	}
+}
+
+func TestOfflineCancellationFailureBlocksRetry(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := history.Create(filepath.Join(dir, "private.db"), []byte("test passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	h := Archived(dir, vault, false)
+	if err := h.Focus("peer"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "file")
+	if err := os.WriteFile(path, []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	read, err := h.Prepare(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read()
+	h.Confirm()
+	if err := vault.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.Cancel()
+	l := h.Attach("peer")
+	defer l.Close()
+	if !strings.Contains(h.Status(), "disk") || l.Next() != nil {
+		t.Fatal("failed cancellation silently retried", h.Status())
+	}
+	if _, data, err := h.MailUpload(0); data != nil || err != nil {
+		t.Fatal("failed cancellation attempted upload", err)
 	}
 }

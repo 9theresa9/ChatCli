@@ -42,17 +42,25 @@ func (h *Hub) restore() error {
 		return e
 	})
 }
-func (h *Hub) invite(l *Link) {
+
+func (j *job) hostedAt(now time.Time) bool { return j.hosted > now.Unix() }
+
+func (j *job) stageOffer(l *Link, s *stream, now time.Time) {
+	s.phase, s.last = phaseWaiting, now
+	p := j.offer
+	l.control = &p
+}
+
+// Only a durable private job can invite a link outside the original peer set.
+func (h *Hub) invite(l *Link, now time.Time) {
 	j := h.active
-	if !h.durable() || j == nil || j.incoming || j.clearFailed || j.uploading || j.peers[l] != nil || l.control != nil || j.hosted > time.Now().Unix() {
+	if !h.durable() || j == nil || j.incoming || j.clearFailed || j.uploading || j.hostedAt(now) || j.peers[l] != nil || l.control != nil {
 		return
 	}
-	s := &stream{last: time.Now()}
+	s := &stream{last: now}
 	j.peers[l] = s
 	if j.confirmed {
-		s.phase = "waiting"
-		p := j.offer
-		l.control = &p
+		j.stageOffer(l, s, now)
 	}
 }
 func (h *Hub) load(j *job) bool {
@@ -71,23 +79,25 @@ func (h *Hub) load(j *job) bool {
 		return nil
 	}) == nil
 }
-func (h *Hub) clearOffer() bool {
+
+// A failed deletion must not make a terminal offer eligible for retry.
+func (h *Hub) clearOffer() error {
 	if !h.durable() {
-		return true
+		return nil
 	}
-	return h.vault.Update(func(tx *history.Tx) error { return tx.Remove("offer/" + h.scope) }) == nil
+	err := h.vault.Update(func(tx *history.Tx) error { return tx.Remove("offer/" + h.scope) })
+	h.active.clearFailed = err != nil
+	return err
 }
-func (h *Hub) replay(l *Link, p *Packet) bool {
+
+func (h *Hub) decision(id string) (string, error) {
 	if !h.durable() {
-		return false
+		return "", nil
 	}
-	var result string
-	if h.vault.View(func(tx *history.Tx) error { _, e := tx.Get("answer/"+h.scope+"/"+p.ID, &result); return e }) != nil {
-		return true
-	}
-	if result == "" {
-		return false
-	}
-	l.control = &Packet{ID: p.ID, Op: result}
-	return true
+	var answer string
+	err := h.vault.View(func(tx *history.Tx) error {
+		_, err := tx.Get("answer/"+h.scope+"/"+id, &answer)
+		return err
+	})
+	return answer, err
 }

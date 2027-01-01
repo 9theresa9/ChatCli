@@ -30,11 +30,33 @@ type Link struct {
 	peer    string
 	control *Packet
 }
+
+type streamPhase uint8
+
+const (
+	phasePending streamPhase = iota // local draft or unanswered incoming invitation
+	phaseWaiting                    // outgoing offer awaiting consent
+	phaseSending
+	phaseAwaitingAck
+	phaseReceiving
+	phaseSaving
+	phaseRetry // accepted mailbox download waiting for a local write retry
+)
+
 type stream struct {
-	phase  string
+	phase  streamPhase
 	offset int
 	last   time.Time
 }
+
+func (s *stream) timedOut(now time.Time, durable bool) bool {
+	// A durable offer waits for consent until explicitly answered or cancelled.
+	if s.phase == phaseSaving || durable && s.phase == phaseWaiting {
+		return false
+	}
+	return now.Sub(s.last) > idle
+}
+
 type job struct {
 	uploading       bool
 	clearFailed     bool // the peer has already answered, retry only local cleanup
@@ -93,7 +115,7 @@ func (h *Hub) Attach(id string) *Link {
 		}
 	}
 	h.links[l] = true
-	h.invite(l)
+	h.invite(l, time.Now())
 	return l
 }
 func (l *Link) Close() {
@@ -101,11 +123,24 @@ func (l *Link) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.links, l)
-	h.finish(l, "Disconnected", false)
+	h.finish(l, linkLost, "Disconnected")
 }
-func (h *Hub) finish(l *Link, note string, success bool) {
+
+type outcome uint8
+
+const (
+	linkLost outcome = iota
+	stopped
+	completed
+)
+
+func (h *Hub) finish(l *Link, result outcome, note string) {
 	j := h.active
 	if j == nil || j.peers[l] == nil {
+		return
+	}
+	if result == linkLost && j.peers[l].phase == phaseSaving {
+		// The committed answer will be available on the next link.
 		return
 	}
 	delete(j.peers, l)
@@ -113,16 +148,15 @@ func (h *Hub) finish(l *Link, note string, success bool) {
 		delete(h.links, l)
 	}
 	if h.durable() && !j.incoming && j.confirmed {
-		if note == "Disconnected" {
+		if result == linkLost {
 			j.data = nil
 			return
 		}
-		if !h.clearOffer() {
-			j.clearFailed = true
+		if h.clearOffer() != nil {
 			return
 		}
 	}
-	if success {
+	if result == completed {
 		j.done++
 	} else {
 		j.failed++
@@ -207,13 +241,27 @@ func (h *Hub) Confirm() {
 	if h.durable() {
 		j.data = nil
 	}
+	now := time.Now()
 	for l, s := range j.peers {
-		s.phase = "waiting"
-		s.last = time.Now()
-		p := j.offer
-		l.control = &p
+		j.stageOffer(l, s, now)
 	}
 }
+
+// A nil link represents an authenticated mailbox invitation. Both paths
+// publish exactly one invitation number and await the same user decision.
+func (h *Hub) beginInvitation(l *Link, p Packet) {
+	j := &job{offer: p, incoming: true}
+	if l == nil {
+		l = &Link{h: h, peer: h.scope}
+		h.links[l] = true
+		j.remote = l
+	}
+	j.peers = map[*Link]*stream{l: {phase: phasePending, last: time.Now()}}
+	h.active = j
+	h.serial++
+	h.invitationChanged()
+}
+
 func (h *Hub) Answer(number int, accept bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -233,7 +281,7 @@ func (h *Hub) Answer(number int, accept bool) {
 }
 
 func (j *job) accept(l *Link, s *stream) {
-	s.phase = "receiving"
+	s.phase = phaseReceiving
 	s.last = time.Now()
 	if j.remote == nil {
 		j.data = make([]byte, 0, j.offer.Size)
@@ -253,29 +301,28 @@ func (h *Hub) stop(l *Link, why string) {
 	if h.active.confirmed || h.active.incoming {
 		l.control = &Packet{ID: h.active.offer.ID, Op: "cancel"}
 	}
-	h.finish(l, why, false)
+	h.finish(l, stopped, why)
 }
 func (h *Hub) Cancel() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.active != nil {
-		if h.active.uploading {
+	j := h.active
+	if j == nil || j.uploading {
+		return
+	}
+	if len(j.peers) == 0 {
+		if j.confirmed && h.clearOffer() != nil {
 			return
 		}
-		if len(h.active.peers) == 0 {
-			if h.clearOffer() {
-				h.note = "Cancelled"
-				if h.active.hosted > 0 {
-					h.note = "Local queue cleared. A hosted copy may still arrive."
-				}
-				h.active = nil
-			}
-			return
+		h.note = "Cancelled"
+		if j.hostedAt(time.Now()) {
+			h.note = "Local queue cleared. A hosted copy may still arrive."
 		}
-		for l, s := range h.active.peers {
-			if s.phase == "saving" {
-				continue
-			}
+		h.active = nil
+		return
+	}
+	for l, s := range j.peers {
+		if s.phase != phaseSaving {
 			h.decline(l, "Cancelled")
 		}
 	}
@@ -304,10 +351,10 @@ func (h *Hub) Status() string {
 				}
 				return fmt.Sprintf("File from #%s: %s\nEncrypted locally. /accept %d or /decline %d", l.peer[max(0, len(l.peer)-8):], info, h.serial, h.serial)
 			}
-			if s.phase == "retry" {
+			if s.phase == phaseRetry {
 				return h.note + ". Check disk space. Will retry."
 			}
-			if s.phase == "saving" {
+			if s.phase == phaseSaving {
 				return "Verifying and saving " + info
 			}
 			return fmt.Sprintf("Receiving %s  %d%%  /cancel", info, 100*s.offset/p.Size)
@@ -318,7 +365,7 @@ func (h *Hub) Status() string {
 			if j.uploading {
 				return "Pending: " + info + "   Uploading"
 			}
-			if j.hosted > time.Now().Unix() {
+			if j.hostedAt(time.Now()) {
 				return "Queued: " + info + "   /cancel clears local queue only"
 			}
 			return "Pending: " + info + "   /cancel"
@@ -343,23 +390,24 @@ func (l *Link) Next() *Packet {
 	}
 	j := h.active
 	if j != nil {
-		// A direct link may have been idle throughout the hosting period.
-		if j.hosted != 0 && j.peers[l] == nil {
-			h.invite(l)
+		now := time.Now()
+		// Hosting may have expired, or a previous control packet just drained.
+		if j.confirmed && j.peers[l] == nil {
+			h.invite(l, now)
 		}
 		if s := j.peers[l]; s != nil {
-			if s.phase == "saving" {
+			if s.phase == phaseSaving {
 				return nil
 			}
-			if time.Since(s.last) > idle && !(h.durable() && !j.incoming && s.phase == "waiting") {
+			if s.timedOut(now, h.durable()) {
 				h.stop(l, "Timed out")
-			} else if s.phase == "sending" && l.control == nil {
+			} else if s.phase == phaseSending && l.control == nil {
 				end := min(s.offset+Chunk, len(j.data))
 				p := &Packet{ID: j.offer.ID, Op: "data", Offset: s.offset, Data: j.data[s.offset:end]}
 				s.offset = end
-				s.last = time.Now()
+				s.last = now
 				if end == len(j.data) {
-					s.phase = "ack"
+					s.phase = phaseAwaitingAck
 				}
 				return p
 			}
@@ -379,7 +427,7 @@ func (l *Link) Receive(p *Packet) {
 	j := h.active
 	if p.Op == "offer" {
 		if j != nil && j.remote != nil && l.control == nil && validOffer(*p) && j.matchesOffer(*p) {
-			if j.peers[j.remote].phase == "saving" {
+			if j.peers[j.remote].phase == phaseSaving {
 				j.directRetry = l
 			} else {
 				h.resumeDirect(l)
@@ -392,35 +440,40 @@ func (l *Link) Receive(p *Packet) {
 			}
 			return
 		}
-		if h.replay(l, p) {
+		decision, err := h.decision(p.ID)
+		if err != nil {
+			h.note = "Cannot read file invitation history. Check disk."
 			return
 		}
-		h.serial++
-		h.invitationChanged()
-		h.active = &job{offer: *p, incoming: true, peers: map[*Link]*stream{l: {last: time.Now()}}}
+		if decision != "" {
+			l.control = &Packet{ID: p.ID, Op: decision}
+			return
+		}
+		h.beginInvitation(l, *p)
 		return
 	}
 	if j == nil || p.ID != j.offer.ID {
 		return
 	}
 	s := j.peers[l]
-	if s == nil {
+	if s == nil || s.phase == phaseSaving {
 		return
 	}
 	switch {
 	case p.Op == "cancel":
 		l.control = nil
-		h.finish(l, "Declined or cancelled", false)
-	case p.Op == "accept" && s.phase == "waiting" && l.control == nil:
+		h.finish(l, stopped, "Declined or cancelled")
+	case p.Op == "accept" && s.phase == phaseWaiting && l.control == nil:
 		if !h.load(j) {
 			h.stop(l, "Cannot open encrypted snapshot")
 			return
 		}
-		s.phase = "sending"
+		s.phase = phaseSending
 		s.last = time.Now()
-	case p.Op == "done" && (s.phase == "ack" || h.durable() && s.phase == "waiting"):
-		h.finish(l, "Complete", true)
-	case p.Op == "data" && s.phase == "receiving" && l.control == nil:
+	case p.Op == "done" && (s.phase == phaseAwaitingAck || h.durable() && s.phase == phaseWaiting):
+		l.control = nil
+		h.finish(l, completed, "Complete")
+	case p.Op == "data" && s.phase == phaseReceiving && l.control == nil:
 		if p.Offset != s.offset || len(p.Data) != min(Chunk, j.offer.Size-s.offset) {
 			h.stop(l, "Invalid chunk")
 			return
@@ -440,7 +493,7 @@ func (l *Link) Receive(p *Packet) {
 // Direct links assemble chunks, mailbox deliveries already own a complete
 // plaintext buffer. Both verify and commit outside the lock before replying.
 func (h *Hub) finishReceive(l *Link, j *job, s *stream, data []byte) {
-	s.phase = "saving"
+	s.phase = phaseSaving
 	scope := h.scope
 	h.mu.Unlock()
 	valid := len(data) == j.offer.Size && fmt.Sprintf("%x", sha256.Sum256(data)) == j.offer.Digest
@@ -483,7 +536,7 @@ func (h *Hub) finishReceive(l *Link, j *job, s *stream, data []byte) {
 		h.saved = "Temporary #1"
 	}
 	l.control = &Packet{ID: j.offer.ID, Op: "done"}
-	h.finish(l, "Saved: "+h.saved+"   /files   /view", true)
+	h.finish(l, completed, "Saved: "+h.saved+"   /files   /view")
 }
 func (l *Link) Receiving() bool {
 	h := l.h
