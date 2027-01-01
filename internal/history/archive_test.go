@@ -109,7 +109,11 @@ func TestCloseDrainsArchiveCommit(t *testing.T) {
 	}
 	written := make(chan error, 1)
 	go func() { written <- s.AppendBatch([]Entry{item}) }()
-	<-started
+	select {
+	case <-started:
+	case err := <-written:
+		t.Fatalf("append ended before commit callback: %v", err)
+	}
 	closed := make(chan error, 1)
 	go func() { closed <- s.Close() }()
 	close(resume)
@@ -145,16 +149,17 @@ func TestCloseDuringArchiveRead(t *testing.T) {
 	if err := s.Update(func(tx *Tx) error { return tx.Put("fixture", "value") }); err != nil {
 		t.Fatal(err)
 	}
-	started := make(chan struct{})
 	closed := make(chan error, 1)
-	go func() { <-started; closed <- s.Close() }()
 	var got string
 	err := s.View(func(tx *Tx) error {
-		close(started)
+		go func() { closed <- s.Close() }()
 		_, err := tx.Get("fixture", &got)
 		return err
 	})
-	if closeErr := <-closed; closeErr != nil || err != nil || got != "value" {
-		t.Fatal(got, err, closeErr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeErr := <-closed; closeErr != nil || got != "value" {
+		t.Fatal(got, closeErr)
 	}
 }

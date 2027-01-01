@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/transfer"
@@ -180,11 +181,27 @@ func TestShutdownDrainsHandshakes(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "outbound":
-				addr := peer.Address()
-				peer.mu.Lock()
-				defer peer.mu.Unlock()
-				if got := n.Connect(addr); got != "Connecting..." {
-					t.Fatal(got)
+				// Wait for the first Noise bytes so Close cannot win before Dial.
+				ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer ln.Close()
+				target := hint(peer)
+				target.Addr = fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", ln.Addr().(*net.TCPAddr).Port, target.ID)
+				if !n.Authorize(target, time.Now()) || n.Connect(target.Addr) != "Connecting..." {
+					t.Fatal("outbound dial failed")
+				}
+				deadline := time.Now().Add(3 * time.Second)
+				ln.SetDeadline(deadline)
+				c, err := ln.Accept()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				c.SetReadDeadline(deadline)
+				if _, err := c.Read(make([]byte, 1)); err != nil {
+					t.Fatal(err)
 				}
 			}
 			finished := make(chan struct{})
@@ -207,22 +224,27 @@ func TestNetworkSnapshotsDuringSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Close()
+	ready := make(chan struct{})
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for {
+		for first := true; ; first = false {
+			n.Address()
+			n.LAN()
+			n.Nearby(time.Now())
+			n.Connect("invalid")
+			if first {
+				close(ready)
+			}
 			select {
 			case <-stop:
 				return
 			default:
-				n.Address()
-				n.LAN()
-				n.Nearby(time.Now())
-				n.Connect("invalid")
 			}
 		}
 	}()
+	<-ready
 	n.mu.Lock()
 	n.ln = &alternateListener{n.ln}
 	n.lan = true
