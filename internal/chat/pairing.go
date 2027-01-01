@@ -70,7 +70,7 @@ func (n *Client) approved(id string) bool {
 	return n.approvedLocked(id)
 }
 
-func (n *Client) activate(s *session) bool {
+func (n *Client) activate(s *session, outbound bool) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	select {
@@ -113,7 +113,9 @@ func (n *Client) activate(s *session) bool {
 		s.files = hub.Attach(s.id)
 	}
 	n.sessions[s.id] = s
-	if explicit || n.focus == s.id || !n.guided && n.focus == "" {
+	// A successful manual /connect selects its peer, even after an offline
+	// chat. Guided redials and incoming links preserve an existing selection.
+	if explicit || n.focus == s.id || !n.guided && (outbound || n.focus == "") {
 		n.focus = s.id
 		n.active = s
 	}

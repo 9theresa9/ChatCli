@@ -111,6 +111,59 @@ func TestOfflineFile(t *testing.T) {
 	}
 }
 
+func TestManualReconnectRoutesMessages(t *testing.T) {
+	me := mailNode(t, t.TempDir(), "me")
+	a := mailNode(t, t.TempDir(), "A")
+	b := mailNode(t, t.TempDir(), "B")
+	linkMail(t, me, a)
+	me.Disconnect()
+	waitIdle(t, me)
+	waitIdle(t, a)
+	if err := me.Send("offline for A"); err != "" {
+		t.Fatal(err)
+	}
+
+	me.Trust(b.Self(), "B")
+	b.Trust(me.Self(), "me")
+	if got := me.Connect(b.Address()); got != "Connecting..." {
+		t.Fatal(got)
+	}
+	// Wait for the authenticated link independently of the selected chat.
+	eventuallyRoom(t, func() bool {
+		for _, peer := range me.Chats() {
+			if peer.ID == b.Self() && peer.Online {
+				return true
+			}
+		}
+		return false
+	})
+	if err := me.Send("only for B"); err != "" {
+		t.Fatal(err)
+	}
+	if rows, err := me.directHistory(a.Self(), 0, 10); err != nil || len(rows) != 1 || rows[0].Text != "offline for A" || rows[0].State != "Pending" {
+		t.Fatalf("A's offline queue after connecting to B: %+v, %v", rows, err)
+	}
+	if current := me.Current(); current == nil || current.ID != b.Self() || me.Focus() != b.Self() {
+		t.Fatal("manual connection did not select B")
+	}
+	eventuallyRoom(t, func() bool {
+		rows := b.Recent(10)
+		return len(rows) == 1 && rows[0].Text == "only for B"
+	})
+
+	// A reconnects from the other end. Flush its queue without leaving B.
+	if got := a.Connect(me.Address()); got != "Connecting..." {
+		t.Fatal(got)
+	}
+	eventuallyRoom(t, func() bool {
+		rows := a.Recent(10)
+		return len(rows) == 1 && rows[0].Text == "offline for A"
+	})
+	if current := me.Current(); current == nil || current.ID != b.Self() || me.Focus() != b.Self() {
+		t.Fatal("incoming connection stole the selected chat")
+	}
+}
+
 func TestBackgroundIsolation(t *testing.T) {
 	a, b, c := mailNode(t, t.TempDir(), "same"), mailNode(t, t.TempDir(), "same"), mailNode(t, t.TempDir(), "same")
 	linkMail(t, a, b)

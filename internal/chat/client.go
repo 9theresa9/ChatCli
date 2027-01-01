@@ -274,6 +274,7 @@ func (n *Client) Connect(addr string) string {
 func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCPAddr) {
 	defer func() { <-n.slots }()
 
+	outbound := raw == nil
 	c, id, err := n.secure.Authenticate(raw, endpoint, want, local)
 	if err != nil {
 		n.emit(Event{Text: err.Error()})
@@ -290,7 +291,7 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 		return
 	}
 	s := &session{Conn: c, id: id, color: color, out: make(chan string, 8), mail: network.SupportsMail(c)}
-	if !n.activate(s) {
+	if !n.activate(s, outbound) {
 		return
 	}
 	defer n.workers.Done()
@@ -311,7 +312,7 @@ func (n *Client) run(raw net.Conn, endpoint string, want peer.ID, local *net.TCP
 		defer files.Close()
 	}
 	if s.mail {
-		n.mailLoop(s, raw == nil, files)
+		n.mailLoop(s, outbound, files)
 		return
 	}
 	network.Pump(c, s.out, func(body string) {
