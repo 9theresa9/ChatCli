@@ -124,6 +124,31 @@ func sweep(t *bolt.Tx, now int64) error {
 	}
 	return nil
 }
+
+const nonceLimit = 4096
+
+// Actor IDs have a fixed length. Keep the replay window intact across
+// restarts and all pairings, with at most half the slots per signer.
+func nonceFull(req *bolt.Bucket, actor string) bool {
+	total := req.Stats().KeyN
+	if total >= nonceLimit {
+		return true
+	}
+	if total < nonceLimit/2 {
+		return false
+	}
+	prefix := []byte(actor)
+	cur := req.Cursor()
+	count := 0
+	for k, _ := cur.Seek(prefix); bytes.HasPrefix(k, prefix); k, _ = cur.Next() {
+		count++
+		if count >= nonceLimit/2 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 	if h.Method != "POST" || h.URL.Path != "/v1" || h.TLS == nil {
 		w.WriteHeader(403)
@@ -160,7 +185,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 		if req.Get(nonce) != nil {
 			return ErrInvalid
 		}
-		if req.Stats().KeyN >= 4096 {
+		if nonceFull(req, q.Actor) {
 			return errFull
 		}
 		if e := req.Put(nonce, binary.BigEndian.AppendUint64(nil, uint64(now+121))); e != nil {

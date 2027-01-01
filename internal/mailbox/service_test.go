@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -294,4 +295,47 @@ func TestServiceCloseIdempotent(t *testing.T) {
 	if err := s.db.View(func(*bolt.Tx) error { return nil }); err != bolt.ErrDatabaseNotOpen {
 		t.Fatal("relay database still open")
 	}
+}
+
+func TestNonceBudgetPerSigner(t *testing.T) {
+	a, b, c := actor(t), actor(t), actor(t)
+	s, err := OpenService(filepath.Join(t.TempDir(), "relay"), [][2]string{{a.Self, b.Self}, {a.Self, c.Self}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	server := httptest.NewTLSServer(s)
+	defer server.Close()
+	fill := func(actor string, count int) {
+		t.Helper()
+		if err := s.db.Update(func(tx *bolt.Tx) error {
+			bucket := tx.Bucket([]byte("requests"))
+			for i := range count {
+				if err := bucket.Put([]byte(fmt.Sprintf("%s%032x", actor, i)), binary.BigEndian.AppendUint64(nil, uint64(time.Now().Unix()+121))); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(r Remote, peer string, full bool) {
+		t.Helper()
+		r.Peer, r.HTTP, r.Origin = peer, server.Client(), server.URL
+		_, err := r.Do(t.Context(), "list", Item{})
+		if full && (err == nil || err.Error() != "mailbox HTTP 429") || !full && err != nil {
+			t.Fatalf("full=%v: %v", full, err)
+		}
+	}
+	fill(a.Self, nonceLimit/2-1)
+	list(a, b.Self, false)
+	list(a, c.Self, true)
+	list(b, a.Self, false)
+	fill(b.Self, nonceLimit/2-1)
+	list(c, a.Self, true)
+	if err := s.db.Update(func(tx *bolt.Tx) error { return sweep(tx, time.Now().Unix()+180) }); err != nil {
+		t.Fatal(err)
+	}
+	list(a, c.Self, false)
 }
