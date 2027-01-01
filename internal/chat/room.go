@@ -260,7 +260,7 @@ func (r *Room) sign(l roster) error {
 func (r *Room) Create(name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.meta.List.Group != "" || !textsafe.Printable(name, 64) {
+	if r.ctx.Err() != nil || r.meta.List.Group != "" || !textsafe.Printable(name, 64) {
 		return denied
 	}
 	var id [16]byte
@@ -272,7 +272,7 @@ func (r *Room) Remove(id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := r.meta.List
-	if l.Owner != r.self || id == r.self || !l.allows(id, l.Version) {
+	if r.ctx.Err() != nil || l.Owner != r.self || id == r.self || !l.allows(id, l.Version) {
 		return denied
 	}
 	l.Members = maps.Clone(l.Members)
@@ -351,7 +351,7 @@ func (r *Room) Send(text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := r.meta.List
-	if !textsafe.Printable(text, network.MaxText-len(stampLayout)) {
+	if r.ctx.Err() != nil || !textsafe.Printable(text, network.MaxText-len(stampLayout)) {
 		return denied
 	}
 	text = time.Now().UTC().Format(stampLayout) + text

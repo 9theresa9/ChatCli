@@ -244,3 +244,23 @@ func TestRoomCloseIdempotent(t *testing.T) {
 		t.Fatal("room keys retained after close")
 	}
 }
+
+func TestRoomRejectsWorkDuringShutdown(t *testing.T) {
+	r, err := OpenRoom(t.TempDir(), []byte("test password"), true, 0)
+	checkRoom(t, err)
+	defer r.Close()
+	checkRoom(t, r.Create("fixture"))
+	// Keep shutdown between cancellation and key release.
+	r.wg.Add(1)
+	closed := make(chan error, 1)
+	go func() { closed <- r.Close() }()
+	<-r.ctx.Done()
+	if r.Send("late") != denied || r.Confirm("") || r.View(0).Name != "" {
+		t.Error("room still available during shutdown")
+	}
+	r.wg.Done()
+	checkRoom(t, <-closed)
+	if r.Send("late") != denied || r.Create("again") != denied {
+		t.Fatal("closed room accepted work")
+	}
+}

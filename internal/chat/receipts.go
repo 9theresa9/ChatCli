@@ -66,7 +66,7 @@ func (r *Room) track(tx *history.Tx, p Post) error {
 func (r *Room) MarkRead(number int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.damaged || number < 1 || number > r.store.Count() {
+	if r.ctx.Err() != nil || r.damaged || number < 1 || number > r.store.Count() {
 		return false
 	}
 	p, e := r.read(number - 1)

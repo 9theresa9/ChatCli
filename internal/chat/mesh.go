@@ -35,6 +35,9 @@ func (r *Room) View(end int) RoomView { return r.ViewFrom(0, end) }
 func (r *Room) ViewFrom(first, end int) RoomView {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.ctx.Err() != nil {
+		return RoomView{}
+	}
 	l := r.meta.List
 	v := RoomView{Name: l.Name, Owner: l.Owner, Self: r.self, Problem: r.problem, Total: r.store.Count()}
 	if time.Now().Before(r.until) {
@@ -101,6 +104,9 @@ func (r *Room) ViewFrom(first, end int) RoomView {
 func (r *Room) Confirm(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.ctx.Err() != nil {
+		return false
+	}
 	l := r.meta.List
 	if id == "" {
 		r.permit = ""
@@ -157,11 +163,13 @@ func (r *Room) shutdown() {
 	}
 	r.mu.Unlock()
 	r.wg.Wait()
+	r.mu.Lock()
 	clear(r.meta.Key)
 	r.key = nil
 	r.window = nil
 	r.transport = nil
 	r.meta = roomMeta{}
+	r.mu.Unlock()
 	r.closeErr = r.store.Close()
 }
 func (r *Room) acceptRoom() {
@@ -520,5 +528,8 @@ func (r *Room) learn(id string, next roster) {
 func (r *Room) Count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.ctx.Err() != nil {
+		return 0
+	}
 	return r.store.Count()
 }
