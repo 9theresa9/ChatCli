@@ -139,9 +139,10 @@ type session struct {
 	files *transfer.Link
 	mail  bool
 	net.Conn
-	id    string
-	color int
-	out   chan string
+	id     string
+	color  int
+	sendMu sync.Mutex // serialize legacy queue admission and the matching history write
+	out    chan string
 }
 
 // Discovery may still serve a snapshot while Close drains its worker.
@@ -427,33 +428,51 @@ func (n *Client) Disconnect() {
 }
 
 func (n *Client) Send(line string) string {
+	return n.SendTo(n.Focus(), line)
+}
+
+// SendTo targets one device without changing the selected conversation.
+// Only verified private contacts can receive queued messages.
+func (n *Client) SendTo(id, line string) string {
 	if !textsafe.Printable(line, network.MaxText) {
 		return "Invalid text"
 	}
 	n.mu.Lock()
-	s, id, name := n.active, n.focus, n.name
-	eligible := n.known[id]
+	if n.ctx.Err() != nil {
+		n.mu.Unlock()
+		return "Client closed"
+	}
+	s, name, known := n.sessions[id], n.name, n.known[id]
 	n.mu.Unlock()
-	if eligible && (s == nil || s.mail) {
+	if id == "" || n.vault != nil && !known {
+		return "Offline. Use /connect"
+	}
+	if known && (s == nil || s.mail) {
 		_, e := n.persist(id, directMessage{ID: randomID(), Text: line, Name: name, Color: mailColor(n.Snapshot().Color), At: time.Now().UnixMilli()}, true, true)
 		if e != nil {
 			return "Not saved. Check private history and disk space."
 		}
 		return ""
 	}
-	if s != nil && n.vault != nil && name != "" {
+	if s == nil {
+		return "Offline. Use /connect"
+	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	profile := n.Snapshot()
+	if _, trusted := profile.Friends[id]; !trusted {
+		return "Offline. Use /connect"
+	}
+	if n.vault != nil && name != "" {
 		line = name + ": " + line
 		if len(line) > network.MaxText {
 			return "Invalid text"
 		}
 	}
-	if s == nil {
-		return "Offline. Use /connect"
-	}
 	if len(s.out) == cap(s.out) {
 		return "Queue full"
 	}
-	if n.saveDirect(s.id, directMessage{ID: randomID(), Text: line, Color: mailColor(n.Snapshot().Color), At: time.Now().UnixMilli()}, true) != nil {
+	if n.saveDirect(id, directMessage{ID: randomID(), Text: line, Color: mailColor(profile.Color), At: time.Now().UnixMilli()}, true) != nil {
 		return "History write failed. Check disk space."
 	}
 	select {

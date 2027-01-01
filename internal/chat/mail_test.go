@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"github.com/9theresa9/ChatCli/internal/network"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -446,4 +447,105 @@ func TestDirectOfferRefreshesContacts(t *testing.T) {
 	before = b.Revision()
 	h.Cancel()
 	eventuallyRoom(t, func() bool { return b.Revision() != before && !b.Chats()[0].Invitation })
+}
+
+func TestSendToKeepsFocus(t *testing.T) {
+	me := mailNode(t, t.TempDir(), "me")
+	a := mailNode(t, t.TempDir(), "A")
+	b := mailNode(t, t.TempDir(), "B")
+	linkMail(t, me, a)
+	me.SelectPeer("")
+	linkMail(t, me, b)
+
+	if err := me.SendTo(a.Self(), "background"); err != "" {
+		t.Fatal(err)
+	}
+	if current := me.Current(); me.Focus() != b.Self() || current == nil || current.ID != b.Self() {
+		t.Fatal("explicit send changed selection")
+	}
+	if err := me.Send("foreground"); err != "" {
+		t.Fatal(err)
+	}
+	eventuallyRoom(t, func() bool {
+		x, y := a.Recent(2), b.Recent(2)
+		return len(x) == 1 && x[0].Text == "background" && len(y) == 1 && y[0].Text == "foreground"
+	})
+
+	a.Close()
+	eventuallyRoom(t, func() bool { return !me.connected(a.Self()) })
+	me.SelectPeer("")
+	if err := me.SendTo(a.Self(), "queued"); err != "" || me.Focus() != "" {
+		t.Fatal("offline explicit send", err)
+	}
+	if me.Send("no selection") == "" || me.SendTo("", "empty") == "" || me.SendTo(me.Self(), "self") == "" ||
+		me.SendTo("unknown", "stranger") == "" || me.SendTo(a.Self(), "bad\nline") != "Invalid text" {
+		t.Fatal("accepted invalid recipient or content")
+	}
+	if me.Forget(a.Self()) != "Removed" || me.SendTo(a.Self(), "revoked") == "" {
+		t.Fatal("sent to revoked device")
+	}
+	rows, err := me.directHistory(a.Self(), 0, 10)
+	if err != nil || len(rows) != 2 || rows[1].Text != "queued" || rows[1].State != "Pending" {
+		t.Fatal("incorrect private history", rows, err)
+	}
+	me.Close()
+	if got := me.SendTo(b.Self(), "late"); got != "Client closed" {
+		t.Fatal("send after shutdown", got)
+	}
+}
+
+func TestSendToLiveSimulation(t *testing.T) {
+	a, b := testNode(t), testNode(t)
+	if !a.Authorize(hint(b), time.Now()) || !b.Authorize(hint(a), time.Now()) || a.Connect(b.Address()) != "Connecting..." {
+		t.Fatal("pairing setup")
+	}
+	eventuallyRoom(t, func() bool { return a.Current() != nil && b.Current() != nil })
+	if a.SendTo("unknown", "wrong") == "" || a.SendTo(b.Self(), "live") != "" {
+		t.Fatal("incorrect live routing")
+	}
+	for {
+		select {
+		case e := <-b.Events():
+			if e.Kind == Connected {
+				continue
+			}
+			if e.Kind != Message || e.From != a.Self() || e.Text != "live" {
+				t.Fatal("unexpected event", e)
+			}
+			return
+		case <-time.After(3 * time.Second):
+			t.Fatal("message missing")
+		}
+	}
+}
+
+func TestSendToLegacyQueueAdmission(t *testing.T) {
+	me := mailNode(t, t.TempDir(), "me")
+	id := testNode(t).Self()
+	if me.Trust(id, "peer") != "Trusted "+id {
+		t.Fatal("trust")
+	}
+	// A legacy link with one free slot and no reader.
+	c, other := net.Pipe()
+	defer other.Close()
+	s := &session{Conn: c, id: id, out: make(chan string, 1)}
+	me.mu.Lock()
+	err := me.remember(id, true)
+	me.sessions[id] = s
+	me.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan string, 2)
+	for _, line := range []string{"one", "two"} {
+		go func() { results <- me.SendTo(id, line) }()
+	}
+	first, second := <-results, <-results
+	if first+second != "Queue full" || len(s.out) != 1 {
+		t.Fatal("unexpected admission results", first, second)
+	}
+	rows, err := me.directHistory(id, 0, 2)
+	if err != nil || len(rows) != 1 || rows[0].Text != <-s.out || !strings.HasPrefix(rows[0].Text, "me: ") {
+		t.Fatal("archive differs from admitted message", rows, err)
+	}
 }
