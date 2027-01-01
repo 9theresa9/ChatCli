@@ -88,9 +88,7 @@ func TestChoiceGuidance(t *testing.T) {
 }
 
 func TestRejectAndCancel(t *testing.T) {
-	// The candidate below is supplied directly. Exercise real pairing state
-	// without starting UDP discovery alongside the chat integration tests.
-	a, err := chat.Open(chat.Config{ContactsOnly: true, Dir: t.TempDir(), Pass: []byte("synthetic pass")})
+	a, err := chat.Open(chat.Config{Guided: true, Simulation: true, Adapter: network.IsolatedLoopback()})
 	if err != nil {
 		t.Fatal(err)
 	}
