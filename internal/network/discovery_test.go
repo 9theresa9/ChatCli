@@ -123,3 +123,30 @@ func TestDiscoveryPortChangeKeepsSourcePinned(t *testing.T) {
 		t.Fatal("expired address blocked rediscovery")
 	}
 }
+
+func TestIsolatedDiscoveryTargets(t *testing.T) {
+	a, b := IsolatedLoopback(), IsolatedLoopback()
+	open := func(adapter Adapter, group bool) *Radar {
+		t.Helper()
+		r, err := discover(adapter, "fixture", 1234, 1, group, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(r.Close)
+		return r
+	}
+	first, second := open(a, false), open(a, false)
+	room, other := open(a, true), open(b, false)
+	for _, r := range []*Radar{second, room, other} {
+		if r.rx.LocalAddr().String() == first.rx.LocalAddr().String() {
+			t.Fatal("shared UDP endpoint")
+		}
+	}
+	if targets := a.loopback.targets(first); len(targets) != 1 || targets[0].String() != second.rx.LocalAddr().String() {
+		t.Fatal("unexpected discovery targets")
+	}
+	second.Close()
+	if targets := a.loopback.targets(first); len(targets) != 0 {
+		t.Fatal("stale endpoint or crossed discovery groups")
+	}
+}

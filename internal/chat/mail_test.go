@@ -240,8 +240,9 @@ func TestRediscoverWithoutFocus(t *testing.T) {
 		t.Fatal("offline")
 	}
 	a.Close()
+	discovery := network.IsolatedLoopback()
 	start := func(d string) *Client {
-		n, e := Open(Config{Guided: true, Dir: d, Pass: []byte("synthetic pass")})
+		n, e := Open(Config{Guided: true, Adapter: discovery, Dir: d, Pass: []byte("synthetic pass")})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -366,6 +367,7 @@ func TestMailPaletteCompatibility(t *testing.T) {
 // Switch two offline contact sessions to real loopback discovery. This tests
 // reconnect and encrypted delivery without selecting a LAN interface.
 func TestContactsOfflineRestart(t *testing.T) {
+	discovery := network.IsolatedLoopback()
 	da, db := t.TempDir(), t.TempDir()
 	a, b := mailNode(t, da, "Alice"), mailNode(t, db, "Bob")
 	linkMail(t, a, b)
@@ -397,7 +399,7 @@ func TestContactsOfflineRestart(t *testing.T) {
 		t.Fatal("lost pending")
 	}
 	for _, c := range []*Client{a, b} {
-		if err := c.startDiscovery(network.Adapter{}, "127.0.0.1", ""); err != nil {
+		if err := c.startDiscovery(discovery, "127.0.0.1", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -409,7 +411,7 @@ func TestContactsOfflineRestart(t *testing.T) {
 	b.Close()
 	a, b = open(da), open(db)
 	for _, c := range []*Client{a, b} {
-		if err := c.startDiscovery(network.Adapter{}, "127.0.0.1", ""); err != nil {
+		if err := c.startDiscovery(discovery, "127.0.0.1", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

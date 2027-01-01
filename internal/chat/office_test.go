@@ -1,7 +1,10 @@
 package chat
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,7 +16,14 @@ func TestExplicitMailbox(t *testing.T) {
 	da, db := t.TempDir(), t.TempDir()
 	a, b := mailNode(t, da, "Alice"), mailNode(t, db, "Bob")
 	id := b.Self()
-	args := []string{"on", "https://127.0.0.1:1"}
+	var contacted atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		contacted.Store(true)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	a.office.http, b.office.http = server.Client(), server.Client()
+	args := []string{"on", server.URL}
 	if !strings.Contains(a.Mailbox(args), "verified") {
 		t.Fatal("stranger")
 	}
@@ -44,7 +54,7 @@ func TestExplicitMailbox(t *testing.T) {
 		t.Fatal("send")
 	}
 	eventuallyRoom(t, func() bool { return strings.Contains(a.Mailbox(nil), "failed") })
-	if a.Recent(1)[0].State != "Pending" {
+	if !contacted.Load() || a.Recent(1)[0].State != "Pending" {
 		t.Fatal("false queued")
 	}
 	if !strings.Contains(a.Mailbox([]string{"off"}), "off") {
@@ -134,6 +144,7 @@ func TestHostedExpiryKeepsLocal(t *testing.T) {
 // Substitute only the OS-specific association and multicast binding. Unlock,
 // encrypted permission lookup, discovery packets, Noise and replay are real.
 func TestRememberedP2P(t *testing.T) {
+	discovery := network.IsolatedLoopback()
 	da, db := t.TempDir(), t.TempDir()
 	a, b := mailNode(t, da, "Alice"), mailNode(t, db, "Bob")
 	linkMail(t, a, b)
@@ -149,7 +160,7 @@ func TestRememberedP2P(t *testing.T) {
 			if id != ap {
 				return denied
 			}
-			return n.startDiscovery(network.Adapter{}, "127.0.0.1", "")
+			return n.startDiscovery(discovery, "127.0.0.1", "")
 		})
 		if e != nil {
 			t.Fatal(e)

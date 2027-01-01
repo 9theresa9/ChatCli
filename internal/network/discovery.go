@@ -22,6 +22,7 @@ type Adapter struct {
 	Interface net.Interface
 	IP        net.IP
 	prefix    *net.IPNet
+	loopback  *loopbackPeers
 }
 
 func Adapters(multicast bool) ([]Adapter, error) {
@@ -39,7 +40,7 @@ func Adapters(multicast bool) ([]Adapter, error) {
 		for _, a := range addrs {
 			ip, prefix, e := net.ParseCIDR(a.String())
 			if e == nil && Private4(ip) {
-				out = append(out, Adapter{i, ip.To4(), prefix})
+				out = append(out, Adapter{Interface: i, IP: ip.To4(), prefix: prefix})
 			}
 		}
 	}
@@ -165,7 +166,13 @@ const roomPort = 47940
 
 func discover(a Adapter, self string, port, color int, group bool, trusted string) (*Radar, error) {
 	r := &Radar{group: group, trusted: trusted, done: make(chan struct{})}
-	if group && a.prefix == nil {
+	if a.loopback != nil {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			return nil, err
+		}
+		r.rx, r.tx = c, c
+	} else if group && a.prefix == nil {
 		for i := 0; i < 10; i++ {
 			c, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: roomPort + i})
 			if e == nil {
@@ -217,7 +224,15 @@ func discover(a Adapter, self string, port, color int, group bool, trusted strin
 	}
 
 	data := []byte(fmt.Sprintf("ChatCli-LAN/1 %s %d %d", self, port, color))
-	r.worker.Go(func() { r.loop(a, self, data) })
+	if a.loopback != nil {
+		leave := a.loopback.join(r)
+		r.worker.Go(func() {
+			defer leave()
+			r.loop(a, self, data)
+		})
+	} else {
+		r.worker.Go(func() { r.loop(a, self, data) })
+	}
 	return r, nil
 }
 
@@ -232,7 +247,13 @@ func (r *Radar) loop(a Adapter, self string, data []byte) {
 		if !r.permitted(a) {
 			return
 		}
-		if r.group && a.prefix == nil {
+		if a.loopback != nil {
+			for _, addr := range a.loopback.targets(r) {
+				if _, err := r.tx.WriteToUDP(data, addr); err != nil {
+					return
+				}
+			}
+		} else if r.group && a.prefix == nil {
 			for i := 0; i < 10; i++ {
 				if _, e := r.tx.WriteToUDP(data, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: roomPort + i}); e != nil {
 					return

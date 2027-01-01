@@ -36,6 +36,7 @@ func online(r *Room) int {
 }
 
 type station struct {
+	discovery network.Adapter
 	*Room
 	dir string
 	t   *testing.T
@@ -45,7 +46,7 @@ func (s *station) start() {
 	r, e := OpenRoom(s.dir, []byte("test password"), !HasRoom(s.dir), 0)
 	checkRoom(s.t, e)
 	s.Room = r
-	checkRoom(s.t, r.Start(network.Adapter{}))
+	checkRoom(s.t, r.Start(s.discovery))
 }
 func (s *station) stop() {
 	if s.Room != nil {
@@ -53,8 +54,8 @@ func (s *station) stop() {
 		s.Room = nil
 	}
 }
-func node(t *testing.T) *station {
-	s := &station{nil, t.TempDir(), t}
+func node(t *testing.T, discovery network.Adapter) *station {
+	s := &station{dir: t.TempDir(), t: t, discovery: discovery}
 	t.Cleanup(s.stop)
 	s.start()
 	return s
@@ -67,10 +68,11 @@ func invite(t *testing.T, a, b *station) {
 	eventuallyRoom(t, func() bool { return b.View(0).Owner == a.self })
 }
 func TestRoomLifecycle(t *testing.T) {
-	a := node(t)
+	discovery := network.IsolatedLoopback()
+	a := node(t, discovery)
 	checkRoom(t, a.Create("可信群"))
 	checkRoom(t, a.Send("入群前秘密"))
-	b := node(t)
+	b := node(t, discovery)
 	b.Confirm(a.self)
 	time.Sleep(2300 * time.Millisecond)
 	if b.View(0).Owner != "" {
@@ -79,7 +81,7 @@ func TestRoomLifecycle(t *testing.T) {
 	invite(t, a, b)
 	checkRoom(t, b.Send("加入后第一条"))
 	eventuallyRoom(t, func() bool { return a.View(0).Total == 2 })
-	c := node(t)
+	c := node(t, discovery)
 	invite(t, a, c)
 	eventuallyRoom(t, func() bool { return online(a.Room) == 3 && online(b.Room) == 3 && online(c.Room) == 3 })
 	if b.View(0).Total != 1 || c.View(0).Total != 0 {
@@ -149,11 +151,12 @@ func TestTenRooms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("ten loopback nodes")
 	}
-	a := node(t)
+	discovery := network.IsolatedLoopback()
+	a := node(t, discovery)
 	checkRoom(t, a.Create("十人"))
 	all := []*station{a}
 	for i := 1; i < 10; i++ {
-		b := node(t)
+		b := node(t, discovery)
 		invite(t, a, b)
 		all = append(all, b)
 	}
@@ -179,14 +182,15 @@ func TestTenRooms(t *testing.T) {
 }
 
 func TestOfflineDuringInvite(t *testing.T) {
-	owner := node(t)
+	discovery := network.IsolatedLoopback()
+	owner := node(t, discovery)
 	checkRoom(t, owner.Create("邀请"))
-	b := node(t)
+	b := node(t, discovery)
 	invite(t, owner, b)
 	checkRoom(t, b.Send("旧消息"))
 	eventuallyRoom(t, func() bool { return owner.View(0).Total == 1 })
 	b.stop()
-	c := node(t)
+	c := node(t, discovery)
 	invite(t, owner, c)
 	owner.stop()
 	b.start()
@@ -200,13 +204,14 @@ func TestOfflineDuringInvite(t *testing.T) {
 }
 
 func TestRoomReceipts(t *testing.T) {
-	a := node(t)
+	discovery := network.IsolatedLoopback()
+	a := node(t, discovery)
 	checkRoom(t, a.Create("receipts"))
-	b := node(t)
+	b := node(t, discovery)
 	invite(t, a, b)
 	checkRoom(t, a.Send("first"))
 	eventuallyRoom(t, func() bool { v := a.View(0).Posts[0]; return v.Delivered == 1 && v.At > 0 })
-	c := node(t)
+	c := node(t, discovery)
 	invite(t, a, c)
 	eventuallyRoom(t, func() bool { return online(b.Room) == 3 })
 	if a.View(0).Posts[0].Read != 0 || c.MarkRead(1) || !b.MarkRead(1) {
