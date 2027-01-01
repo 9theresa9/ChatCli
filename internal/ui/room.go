@@ -321,6 +321,14 @@ func (u *roomUI) unlock() {
 		u.page = restore
 	}
 }
+func (u *roomUI) showAdapters(items []network.Adapter, err error) {
+	u.page = adapter
+	u.adapters = items
+	u.note = ""
+	if err != nil {
+		u.note = adapterWarning
+	}
+}
 func (u *roomUI) start(a network.Adapter) {
 	if u.room.Start(a) != nil {
 		u.note = "Discovery failed. Check your adapter and ports."
@@ -355,8 +363,7 @@ func (u *roomUI) enter(line string) {
 	case connection:
 		switch n {
 		case 1:
-			u.adapters, _ = network.Adapters(true)
-			u.page = adapter
+			u.showAdapters(network.Adapters(true))
 			return
 		case 2:
 			u.start(network.Adapter{})
@@ -455,7 +462,7 @@ func (u *roomUI) View() tea.View {
 			}
 			add(fmt.Sprintf("%d   %s  %s", i+1, a.IP, name))
 		}
-		if len(u.adapters) == 0 {
+		if len(u.adapters) == 0 && u.note == "" {
 			add("No adapters found.")
 		}
 		add("Esc Back")

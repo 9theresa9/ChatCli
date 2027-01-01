@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+const adapterWarning = "Some adapters could not be listed. Check network settings."
+
 type launch struct {
 	owner                *Session
 	hosted               bool
@@ -187,12 +189,11 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	case "/chats", "/contacts":
 		l.choice = 5
 	case "/lock":
+		var err error
 		if l.background != nil {
-			l.background.Close()
-			l.background = nil
-			l.owner.set(nil)
+			err = l.background.Shutdown()
 		}
-		l.notice = "Private history locked."
+		l.finishLock(err)
 	case "/name":
 		l.renaming = true
 	case "/wifi", "1":
@@ -203,7 +204,7 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 		items, err := network.Adapters(true)
 		l.options = append([]network.Adapter{}, items...)
 		if err != nil {
-			l.notice = "Some adapters could not be listed. Check network settings."
+			l.notice = adapterWarning
 		}
 	case "/local", "2":
 		l.choice = 2
@@ -225,6 +226,15 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 		return l, tea.Quit
 	}
 	return l, nil
+}
+
+func (l *launch) finishLock(err error) {
+	l.background = nil
+	l.owner.set(nil)
+	l.notice = "Private history locked."
+	if err != nil {
+		l.notice = "Private history closed with a storage error. Check your disk."
+	}
 }
 
 // Keep the terminal reader alive across home/room transitions. The launcher
