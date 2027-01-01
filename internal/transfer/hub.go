@@ -312,6 +312,10 @@ func (l *Link) Next() *Packet {
 	}
 	j := h.active
 	if j != nil {
+		// A direct link may have been idle throughout the hosting period.
+		if j.hosted != 0 && j.peers[l] == nil {
+			h.invite(l)
+		}
 		if s := j.peers[l]; s != nil {
 			if s.phase == "saving" {
 				return nil

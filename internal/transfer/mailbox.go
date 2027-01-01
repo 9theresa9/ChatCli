@@ -122,5 +122,10 @@ func (h *Hub) EndUpload(id string) {
 	defer h.mu.Unlock()
 	if j := h.active; j != nil && j.offer.ID == id {
 		j.uploading = false
+		// A link may have attached during the upload. Resume immediately
+		// on failure, or let Next pick up a successfully hosted offer later.
+		for l := range h.links {
+			h.invite(l)
+		}
 	}
 }
