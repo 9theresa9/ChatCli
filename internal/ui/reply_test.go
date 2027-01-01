@@ -37,7 +37,8 @@ func TestReplyCommands(t *testing.T) {
 	}
 }
 
-func TestReplyLineAndAdvanced(t *testing.T) {
+func pairedConsole(t *testing.T) *console {
+	t.Helper()
 	open := func() *chat.Client {
 		c, err := chat.Open(chat.Config{Dir: t.TempDir(), Pass: []byte("test password")})
 		if err != nil {
@@ -60,7 +61,11 @@ func TestReplyLineAndAdvanced(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("pairing timeout")
 	}
-	c := &console{Client: a, plain: true}
+	return &console{Client: a, plain: true}
+}
+
+func TestReplyLineAndAdvanced(t *testing.T) {
+	c := pairedConsole(t)
 	c.command("original")
 	if got := c.command("/reply 1 line"); !strings.Contains(got, "\"original\"] line") {
 		t.Fatal(got)

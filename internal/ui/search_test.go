@@ -1,0 +1,106 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/9theresa9/ChatCli/internal/chat"
+)
+
+func TestRoomSearchUnlock(t *testing.T) {
+	d := t.TempDir()
+	open := func(slot int, pass, word string) *chat.Room {
+		r, err := chat.OpenRoomSlot(d, slot, []byte(pass), true, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Create("room") != nil || r.Send(word) != nil {
+			t.Fatal("setup")
+		}
+		return r
+	}
+	first := open(1, "first password", "shared one")
+	defer first.Close()
+	second := open(2, "second password", "shared two")
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	u := roomUI{dir: d, slot: 1, room: first, page: talking, editor: model{console: &console{plain: true}, width: 96, height: 20}}
+	u.refresh()
+	line := func(s string) {
+		if s != "" {
+			u.Update(tea.PasteMsg{Content: s})
+		}
+		u.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+	line("/search shared")
+	if !strings.Contains(u.editor.overlay, "shared one") || strings.Contains(u.editor.overlay, "shared two") {
+		t.Fatal(u.editor.overlay)
+	}
+	line("/search shared scope:rooms")
+	u.Update(tea.PasteMsg{Content: "/reply 1 hidden"})
+	if u.page != searchUnlock || strings.Contains(u.View().Content, "hidden") {
+		t.Fatal("leaked passphrase")
+	}
+	u.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if u.page != talking || u.searching != nil || first.Count() != 1 || len(u.editor.input) != 0 {
+		t.Fatal("cancel")
+	}
+	line("/search shared scope:rooms")
+	line("")
+	if !strings.Contains(u.editor.overlay, "Skipped 1") || strings.Contains(u.editor.overlay, "shared two") {
+		t.Fatal(u.editor.overlay)
+	}
+	line("/search shared scope:all")
+	if u.note == "" || u.page != talking {
+		t.Fatal("missing locked private notice")
+	}
+	c := pairedConsole(t)
+	c.command("shared private")
+	if got := c.command("/search shared from:me"); !strings.Contains(got, "shared private") {
+		t.Fatal(got)
+	}
+	if got := c.command("/search missing"); !strings.Contains(got, "No matches") {
+		t.Fatal(got)
+	}
+	u.private = c.Client
+	line("/search shared scope:all")
+	line("incorrect password")
+	if u.page != searchUnlock || u.note == "" {
+		t.Fatal("unlock error")
+	}
+	line("second password")
+	for _, s := range []string{"room 1 #1", "room 2 #1", "shared one", "shared two", "shared private"} {
+		if !strings.Contains(u.editor.overlay, s) {
+			t.Fatal("missing cross-room hit", s, u.editor.overlay)
+		}
+	}
+	if u.page != talking || u.room != first || first.Count() != 1 || u.searching != nil {
+		t.Fatal("search changed active room")
+	}
+	r, err := chat.OpenRoomSlot(d, 2, []byte("second password"), false, 0)
+	if err != nil {
+		t.Fatal("slot still in use", err)
+	}
+	defer r.Close()
+}
+
+func TestSearchLockedAndSimulation(t *testing.T) {
+	a := launch{}
+	a.route("/search missing")
+	if a.notice == "" || a.choice != 0 {
+		t.Fatal("locked")
+	}
+	n, err := chat.Open(chat.Config{Simulation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	c := &console{Client: n}
+	for _, cmd := range []string{"/search word", "/reply 1 body"} {
+		if got := c.command(cmd); got != chat.ErrHistoryLocked.Error() {
+			t.Fatal(cmd, got)
+		}
+	}
+}

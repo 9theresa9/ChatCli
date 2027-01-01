@@ -399,7 +399,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if m.easy == nil {
 						m.overlay = help
 					} else {
-						m.overlay = "  /home Go home    /quit Quit    // Send a slash\n" + replyHelp
+						m.overlay = "  /home Go home    /quit Quit    // Send a slash\n" + replyHelp + "\n" + searchHelp
 					}
 				default:
 					if m.easy == nil {
