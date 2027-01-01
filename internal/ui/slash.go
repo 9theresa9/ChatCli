@@ -12,7 +12,7 @@ type actionItem struct{ name, description string }
 var homeActions = []actionItem{
 	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Open or create slot N"}, {"/rooms", "List saved rooms"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/chats", "Saved contacts"}, {"/lock", "Lock private chats"}, {"/quit", "Quit ChatCli"},
 }
-var chatActions = []actionItem{{"/send", "Send a file or picture"}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/files", "Browse saved files"}, {"/view", "Preview image N"}, {"/export", "Export plaintext copy N"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
+var chatActions = []actionItem{{"/send", "Send a file or picture"}, {"/reply", "Quote N and send a message"}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/files", "Browse saved files"}, {"/view", "Preview image N"}, {"/export", "Export plaintext copy N"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
 var advancedActions = append([]actionItem{
 	{"/status", "Connection status"}, {"/friends", "List friends"}, {"/addr", "Show address"}, {"/color", "Change color"}, {"/lan", "Choose adapter"}, {"/local", "Listen locally"}, {"/connect", "Connect to address"}, {"/disconnect", "Disconnect"}, {"/trust", "Trust a verified peer"}, {"/forget", "Remove friend"},
 }, chatActions...)

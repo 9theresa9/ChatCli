@@ -44,7 +44,7 @@ func (u *console) format(e chat.Event) string {
 
 func suffix(id string) string { return id[len(id)-8:] }
 
-const help = "/lan [private IPv4]  /local  /addr  /status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID"
+const help = "/lan [private IPv4]  /local  /addr  /status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID\n/history [N]   " + replyHelp
 
 func (u *console) command(line string) string {
 	args := strings.Fields(line)
@@ -53,6 +53,13 @@ func (u *console) command(line string) string {
 	}
 	if !textsafe.Printable(line, network.MaxText) {
 		return "Invalid text (1..4096 UTF-8 bytes, printable only)"
+	}
+	if args[0] == "/reply" {
+		text, err := u.reply(line)
+		if err != nil {
+			return err.Error()
+		}
+		return "me (saved) > " + text
 	}
 	if v, ok := u.privateCommand(line); ok {
 		return v
