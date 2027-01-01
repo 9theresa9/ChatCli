@@ -40,6 +40,7 @@ type job struct {
 	clearFailed     bool // the peer has already answered, retry only local cleanup
 	remote          *Link
 	directRetry     *Link // matching direct offer received during a mailbox commit
+	mailRevoked     bool  // finish the current save, but do not wait for another poll
 	created, hosted int64
 	number          int
 	offer           Packet

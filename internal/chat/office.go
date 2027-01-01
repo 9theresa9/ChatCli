@@ -145,6 +145,9 @@ func (o *office) advertise(id string) *announcement {
 	return &announcement{sha256.Sum256([]byte(s.Origin)), s.Keys.Public, s.Keys.Remote}
 }
 func (n *Client) negotiate(id string, a *announcement) error {
+	n.mu.Lock()
+	files := n.boxes[id]
+	n.mu.Unlock()
 	o := n.office
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -157,6 +160,9 @@ func (n *Client) negotiate(id string, a *announcement) error {
 			return nil
 		}
 		o.replace(id, consent{})
+		if files != nil {
+			files.ClearMailPreview()
+		}
 		return n.vault.Update(func(t *history.Tx) error { return t.Remove("consent/" + id) })
 	}
 	if a.Public == s.Keys.Remote && (s.Ready || a.Accepted != s.Keys.Public) {

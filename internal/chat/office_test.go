@@ -10,6 +10,7 @@ import (
 
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/network"
+	"github.com/9theresa9/ChatCli/internal/transfer"
 )
 
 func TestExplicitMailbox(t *testing.T) {
@@ -66,8 +67,19 @@ func TestExplicitMailbox(t *testing.T) {
 		t.Fatal("revocation")
 	}
 	b = mailNode(t, db, "Bob")
+	if !b.SelectPeer(a.Self()) {
+		t.Fatal("missing contact")
+	}
+	files := b.Transfers()
+	p := transfer.Packet{ID: randomID(), Op: "offer", Name: "pending.txt", Size: 1, Digest: strings.Repeat("a", 64)}
+	if _, err := files.MailOffer(t.Context(), p); err != nil || !files.Incoming() {
+		t.Fatal("missing mailbox preview", err)
+	}
 	linkMail(t, a, b)
 	eventuallyRoom(t, func() bool { return b.office.advertise(a.Self()) == nil && a.Recent(1)[0].State == "Delivered" })
+	if files.Incoming() {
+		t.Fatal("peer revocation left a stale mailbox preview")
+	}
 	if !strings.Contains(a.Mailbox(args), "requested") || a.Forget(id) != "Removed" {
 		t.Fatal("forget")
 	}

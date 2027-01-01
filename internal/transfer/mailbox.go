@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"time"
@@ -90,9 +91,13 @@ func (h *Hub) resumeDirect(l *Link) {
 
 // An offline invitation follows the same Answer, validation, cancellation,
 // archive and replay paths as a direct transfer. It has no outgoing link.
-func (h *Hub) MailOffer(p Packet) (string, error) {
+func (h *Hub) MailOffer(ctx context.Context, p Packet) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Serialize publication with ClearMailPreview after subscription cancellation.
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if !h.durable() || !validOffer(p) {
 		return "", history.ErrLocked
 	}
@@ -145,6 +150,9 @@ func (h *Hub) MailReceive(p Packet, b []byte) (string, error) {
 		}
 	}
 	if l.control == nil {
+		if h.active == j && j.remote == l && j.mailRevoked {
+			h.finish(l, "Mailbox invitation unavailable", false)
+		}
 		return "", history.ErrLocked
 	}
 	return l.control.Op, nil
@@ -153,12 +161,11 @@ func (h *Hub) ClearMailPreview() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if j := h.active; j != nil && j.remote != nil {
-		if !j.confirmed {
-			h.invitationChanged()
+		if j.peers[j.remote].phase == "saving" {
+			j.mailRevoked = true
+			return
 		}
-		delete(h.links, j.remote)
-		h.active = nil
-		h.note = "Mailbox invitation unavailable"
+		h.finish(j.remote, "Mailbox invitation unavailable", false)
 	}
 }
 

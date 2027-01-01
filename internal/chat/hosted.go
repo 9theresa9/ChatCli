@@ -157,7 +157,7 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 		if l.File == nil || l.File.ID != l.ID || i.Digest == [32]byte{} {
 			return mailbox.ErrInvalid
 		}
-		answer, e := x.files.MailOffer(*l.File)
+		answer, e := x.files.MailOffer(x.ctx, *l.File)
 		if e != nil {
 			return e
 		}

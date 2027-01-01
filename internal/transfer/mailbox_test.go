@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -26,7 +27,12 @@ func TestMailReceiveRetriesStorageFailure(t *testing.T) {
 	}
 	data := []byte("fixture")
 	p := Packet{Op: "offer", ID: strings.Repeat("a", 32), Name: "valid.txt", Size: len(data), Digest: fmt.Sprintf("%x", sha256.Sum256(data))}
-	if _, err := h.MailOffer(p); err != nil {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := h.MailOffer(ctx, p); err != context.Canceled || h.Incoming() {
+		t.Fatal("cancelled poll published a new invitation", err)
+	}
+	if _, err := h.MailOffer(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
 	h.Answer(1, true)
@@ -41,7 +47,7 @@ func TestMailReceiveRetriesStorageFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.vault.Close()
-	if answer, err := h.MailOffer(p); err != nil || answer != "accept" {
+	if answer, err := h.MailOffer(t.Context(), p); err != nil || answer != "accept" {
 		t.Fatal("consent lost", answer, err)
 	}
 	if answer, err := h.MailReceive(p, data); err != nil || answer != "done" {
@@ -119,7 +125,7 @@ func TestDirectRetryOfMailboxInvitation(t *testing.T) {
 		link := h.Attach(peer)
 		data := []byte("fixture")
 		p := Packet{Op: "offer", ID: strings.Repeat("b", 32), Name: "file.txt", Size: len(data), Digest: fmt.Sprintf("%x", sha256.Sum256(data))}
-		if _, err := h.MailOffer(p); err != nil {
+		if _, err := h.MailOffer(t.Context(), p); err != nil {
 			t.Fatal(err)
 		}
 		if accepted {
@@ -145,7 +151,7 @@ func TestDirectRetryOfMailboxInvitation(t *testing.T) {
 		if reply := link.Next(); reply == nil || reply.Op != "done" {
 			t.Fatal("direct retry did not finish", reply)
 		}
-		if answer, err := h.MailOffer(p); err != nil || answer != "done" {
+		if answer, err := h.MailOffer(t.Context(), p); err != nil || answer != "done" {
 			t.Fatal("late mailbox copy was not deduplicated", answer, err)
 		}
 		link.Close()
@@ -167,7 +173,7 @@ func TestDirectRetryDuringMailboxCommit(t *testing.T) {
 	defer link.Close()
 	data := []byte("fixture")
 	p := Packet{Op: "offer", ID: strings.Repeat("c", 32), Name: "file.txt", Size: len(data), Digest: fmt.Sprintf("%x", sha256.Sum256(data))}
-	if _, err := h.MailOffer(p); err != nil {
+	if _, err := h.MailOffer(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
 	h.Answer(1, true)
@@ -199,6 +205,7 @@ func TestDirectRetryDuringMailboxCommit(t *testing.T) {
 		if link.Next() != nil {
 			return history.ErrLocked
 		}
+		h.ClearMailPreview()
 		return nil
 	})
 	if err != nil {
