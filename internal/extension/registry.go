@@ -47,7 +47,9 @@ type Registry struct {
 var commandName = regexp.MustCompile(`^/[a-z][a-z0-9_-]{0,31}$`)
 
 // Include aliases and commands unavailable on the current screen.
-const reserved = "/accept /addr /advanced /avatar /cancel /chat /chats /color /confirm /connect /contacts /decline /disconnect /earlier /exit /export /files /forget /friends /help /history /home /invite /lan /latest /leave /local /lock /mailbox /members /name /notify /quit /read /remember /reply /room /rooms /search /send /status /tail /trust /view /wifi"
+var reserved = strings.Fields("/accept /addr /advanced /avatar /cancel /chat /chats /color /confirm /connect /contacts /decline /disconnect /earlier /exit /export /files /forget /friends /help /history /home /invite /lan /latest /leave /local /lock /mailbox /members /name /notify /quit /read /remember /reply /room /rooms /search /send /status /tail /trust /view /wifi")
+
+func Reserved(name string) bool { return slices.Contains(reserved, name) }
 
 func (r *Registry) Register(c Command) error {
 	if !commandName.MatchString(c.Name) || c.Run == nil || !textsafe.Printable(c.Usage, 100) {
@@ -55,7 +57,7 @@ func (r *Registry) Register(c Command) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.commands[c.Name]; ok || slices.Contains(strings.Fields(reserved), c.Name) {
+	if _, ok := r.commands[c.Name]; ok || Reserved(c.Name) {
 		return errors.New("reserved or duplicate command")
 	}
 	if r.commands == nil {

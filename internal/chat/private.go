@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/9theresa9/ChatCli/internal/history"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/9theresa9/ChatCli/internal/extension"
+	"github.com/9theresa9/ChatCli/internal/history"
 )
 
 // Zero means a legacy record with no color. An explicit wire value must
@@ -132,6 +134,7 @@ func (n *Client) saveDirect(id string, m directMessage, sent bool) error {
 }
 func (n *Client) persist(id string, m directMessage, sent, pending bool) (bool, error) {
 	if n.vault == nil {
+		n.extensions.Publish(n.ctx, extension.Message{ID: id, Outgoing: sent, At: time.Now()})
 		return true, nil
 	}
 	_, trusted := n.Snapshot().Friends[id]
@@ -189,6 +192,7 @@ func (n *Client) persist(id string, m directMessage, sent, pending bool) (bool, 
 	})
 	if e == nil && fresh {
 		n.revision.Add(1)
+		n.extensions.Publish(n.ctx, extension.Message{ID: id, Outgoing: sent, At: time.Now()})
 	}
 	return fresh, e
 }

@@ -3,6 +3,12 @@ package chat
 import (
 	"context"
 	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/9theresa9/ChatCli/internal/extension"
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
@@ -10,14 +16,10 @@ import (
 	"github.com/9theresa9/ChatCli/internal/transfer"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"net"
-
-	"sync"
-	"sync/atomic"
-	"time"
 )
 
 type Config struct {
+	Extensions         *extension.Registry
 	Name               string
 	Pass               []byte
 	Color              int
@@ -66,7 +68,7 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	if err != nil {
 		return nil, fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
-	n := &Client{dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, background: cfg.Background, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16)}
+	n := &Client{extensions: cfg.Extensions, dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, background: cfg.Background, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16)}
 
 	if !cfg.Simulation {
 		n.vault, err = openPrivate(dir, n.Self(), cfg.Pass)
@@ -159,6 +161,7 @@ type privateDiscovery interface {
 }
 
 type Client struct {
+	extensions       *extension.Registry
 	office           *office
 	name, dir, focus string
 	known, dialing   map[string]bool

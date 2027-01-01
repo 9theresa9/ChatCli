@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/9theresa9/ChatCli/internal/extension"
 	"github.com/9theresa9/ChatCli/internal/ui"
 )
 
@@ -23,7 +24,7 @@ type service struct {
 	closeErr error
 }
 
-func serve(dir string) error {
+func serve(dir string, extensions *extension.Registry) error {
 	ln, e := listen(dir)
 	if e != nil {
 		return e
@@ -31,6 +32,7 @@ func serve(dir string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	s := &service{dir: dir, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	s.session.Extensions = extensions
 	var clients sync.WaitGroup
 	slots := make(chan struct{}, 12)
 	go func() {

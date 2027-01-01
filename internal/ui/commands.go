@@ -1,20 +1,24 @@
 package ui
 
 import (
+	"context"
 	"fmt"
-	"github.com/9theresa9/ChatCli/internal/chat"
-	"github.com/9theresa9/ChatCli/internal/network"
-	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"net"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/9theresa9/ChatCli/internal/chat"
+	"github.com/9theresa9/ChatCli/internal/extension"
+	"github.com/9theresa9/ChatCli/internal/network"
+	"github.com/9theresa9/ChatCli/internal/textsafe"
 )
 
 type console struct {
-	hosted bool
-	dir    string
-	list   []chat.Conversation
+	extensions *extension.Registry
+	hosted     bool
+	dir        string
+	list       []chat.Conversation
 	*chat.Client
 	plain, blink bool
 	name         string
@@ -46,6 +50,20 @@ func suffix(id string) string { return id[len(id)-8:] }
 
 const help = "/lan [private IPv4]  /local  /addr  /status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID\n/history [N]   " + replyHelp + "\n" + searchHelp
 
+func (u *console) custom(line string) (string, bool) {
+	if u == nil {
+		return "", false
+	}
+	text, handled, err := u.extensions.Run(context.Background(), strings.TrimSpace(line))
+	if err == context.DeadlineExceeded {
+		return "Command timed out.", true
+	}
+	if err != nil {
+		return "Command failed.", true
+	}
+	return text, handled
+}
+
 func (u *console) command(line string) string {
 	args := strings.Fields(line)
 	if len(args) == 0 {
@@ -53,6 +71,9 @@ func (u *console) command(line string) string {
 	}
 	if !textsafe.Printable(line, network.MaxText) {
 		return "Invalid text (1..4096 UTF-8 bytes, printable only)"
+	}
+	if result, ok := u.custom(line); ok {
+		return result
 	}
 	if args[0] == "/reply" {
 		text, err := u.reply(line)

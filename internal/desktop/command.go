@@ -64,7 +64,7 @@ func Run(action string, o ui.Options) error {
 		return e
 	}
 	if action == "_background" {
-		return serve(dir)
+		return serve(dir, o.Extensions)
 	}
 	auto := action == "start" || action == "attach"
 	c, e := connect(dir, auto)

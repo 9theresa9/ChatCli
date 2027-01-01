@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/9theresa9/ChatCli/internal/chat"
+	"github.com/9theresa9/ChatCli/internal/extension"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"github.com/charmbracelet/x/ansi"
@@ -20,8 +21,9 @@ import (
 // Session is leased to one terminal at a time. Only private clients survive
 // detachment. The process owner calls Close after the lease ends.
 type Session struct {
-	private  *chat.Client
-	unlocked atomic.Bool
+	Extensions *extension.Registry
+	private    *chat.Client
+	unlocked   atomic.Bool
 }
 
 func (s *Session) Unlocked() bool { return s.unlocked.Load() }
@@ -42,6 +44,7 @@ func (s *Session) Close() error {
 }
 
 type Options struct {
+	Extensions                   *extension.Registry
 	session                      *Session
 	display                      func(tea.Model) error
 	Dir, LAN, Color              string
@@ -68,6 +71,7 @@ func Run(o Options) error {
 }
 func (s *Session) Attach(o Options, display func(tea.Model) error) error {
 	o.session = s
+	o.Extensions = s.Extensions
 	o.display = display
 	if s.private != nil {
 		gate := &launcher{launch: &launch{dir: o.Dir, plain: o.Plain, hosted: true}, resume: s.private}
@@ -104,7 +108,7 @@ func interact(o Options, direct bool) error {
 	}()
 	notice := ""
 	for {
-		l := &launch{owner: o.session, hosted: o.session != nil, background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
+		l := &launch{extensions: o.Extensions, owner: o.session, hosted: o.session != nil, background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
 		notice = ""
 		app := &launcher{launch: l}
 		var initial *privatePrompt
@@ -154,7 +158,7 @@ func interact(o Options, direct bool) error {
 
 func run(o Options, l *launch) error {
 
-	cfg := chat.Config{Background: o.session != nil, ContactsOnly: l.choice == 5, Color: loadLook(o.Dir).tint(), Name: loadName(o.Dir), Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice == 1 || l.choice == 2, Simulation: l.choice == 2, Adapter: l.selected}
+	cfg := chat.Config{Extensions: o.Extensions, Background: o.session != nil, ContactsOnly: l.choice == 5, Color: loadLook(o.Dir).tint(), Name: loadName(o.Dir), Dir: o.Dir, LAN: o.LAN, Port: o.Port, Guided: l.choice == 1 || l.choice == 2, Simulation: l.choice == 2, Adapter: l.selected}
 	if l.choice == 1 {
 		cfg.LAN = l.selected.IP.String()
 	}
@@ -191,7 +195,7 @@ func run(o Options, l *launch) error {
 		defer n.Close()
 	}
 	o.session.set(l.background)
-	u := &console{hosted: o.session != nil, dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
+	u := &console{extensions: o.Extensions, hosted: o.session != nil, dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
 	if o.Line {
 		return u.lines()
 	}
@@ -372,6 +376,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if name, handled := m.slash(v, m.actions()); handled {
 				if name == "/wifi" && m.easy != nil && m.Persistent() {
 					m.openWiFi()
+					return m, nil
+				}
+				if result, ok := m.custom(name); ok {
+					m.overlay = result
 					return m, nil
 				}
 				if m.inboxCommand(name) {
