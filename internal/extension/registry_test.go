@@ -130,3 +130,39 @@ func TestConcurrentRegistration(t *testing.T) {
 		t.Fatal("lost registration")
 	}
 }
+
+func TestHookSaturationAndCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var r Registry
+		var slow, fast atomic.Int32
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := r.OnMessage(func(ctx context.Context, _ Message) error {
+			slow.Add(1)
+			<-ctx.Done()
+			return ctx.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.OnMessage(func(context.Context, Message) error {
+			fast.Add(1)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for range 10 {
+			r.Publish(ctx, Message{})
+			synctest.Wait()
+		}
+		if slow.Load() != 8 || fast.Load() != 10 || r.Failures() != 2 {
+			t.Fatal("saturated hook affected another observer")
+		}
+		cancel()
+		synctest.Wait()
+		r.Publish(ctx, Message{})
+		synctest.Wait()
+		if r.Failures() != 10 || fast.Load() != 10 || slow.Load() != 8 {
+			t.Fatal("dispatch survived cancellation")
+		}
+	})
+}

@@ -113,6 +113,9 @@ func (r *Registry) Run(ctx context.Context, line string) (string, bool, error) {
 			delete(r.busy, c.Name)
 			r.mu.Unlock()
 		}()
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		return c.Run(ctx, args[1:])
 	})
 	if err == nil && out != "" && !textsafe.Printable(out, 4096) {
@@ -146,6 +149,9 @@ func (r *Registry) Publish(ctx context.Context, m Message) {
 			go func() {
 				_, err := invoke(ctx, func(ctx context.Context) (string, error) {
 					defer func() { <-h.slots }()
+					if err := ctx.Err(); err != nil {
+						return "", err
+					}
 					return "", h.hook(ctx, m)
 				})
 				if err != nil {
