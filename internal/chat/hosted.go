@@ -157,11 +157,7 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 		if l.File == nil || l.File.ID != l.ID || i.Digest == [32]byte{} {
 			return mailbox.ErrInvalid
 		}
-		wasPending := x.files.Incoming()
 		answer, e := x.files.MailOffer(*l.File)
-		if !wasPending && x.files.Incoming() {
-			n.revision.Add(1)
-		}
 		if e != nil {
 			return e
 		}

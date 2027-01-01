@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/history"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -56,11 +57,27 @@ type Hub struct {
 	links           map[*Link]bool
 	active          *job
 	serial          int
+	inboxRevision   *atomic.Uint64
 	note, saved     string
 	reading         bool
 }
 
 func New(dir string) *Hub { return &Hub{dir: dir, links: make(map[*Link]bool)} }
+
+// TrackInvitations invalidates the contact list without calling back into
+// the client while the hub lock is held.
+func (h *Hub) TrackInvitations(revision *atomic.Uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.inboxRevision = revision
+}
+
+func (h *Hub) invitationChanged() {
+	if h.inboxRevision != nil {
+		h.inboxRevision.Add(1)
+	}
+}
+
 func (h *Hub) Attach(id string) *Link {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -109,6 +126,9 @@ func (h *Hub) finish(l *Link, note string, success bool) {
 	}
 	if len(j.peers) > 0 {
 		return
+	}
+	if j.incoming && !j.confirmed {
+		h.invitationChanged()
 	}
 	h.active = nil
 	h.note = note
@@ -204,6 +224,7 @@ func (h *Hub) Answer(number int, accept bool) {
 			return
 		}
 		j.confirmed = true
+		h.invitationChanged()
 		s.phase = "receiving"
 		s.last = time.Now()
 		if j.remote == nil {
@@ -357,6 +378,7 @@ func (l *Link) Receive(p *Packet) {
 			return
 		}
 		h.serial++
+		h.invitationChanged()
 		h.active = &job{offer: *p, incoming: true, peers: map[*Link]*stream{l: {last: time.Now()}}}
 		return
 	}

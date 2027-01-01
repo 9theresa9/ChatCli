@@ -77,6 +77,7 @@ func (h *Hub) MailOffer(p Packet) (string, error) {
 		return "", nil
 	}
 	h.serial++
+	h.invitationChanged()
 	l := &Link{h: h, peer: h.scope}
 	h.links[l] = true
 	h.active = &job{offer: p, incoming: true, remote: l, peers: map[*Link]*stream{l: {last: time.Now()}}}
@@ -111,6 +112,9 @@ func (h *Hub) ClearMailPreview() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if j := h.active; j != nil && j.remote != nil {
+		if !j.confirmed {
+			h.invitationChanged()
+		}
 		delete(h.links, j.remote)
 		h.active = nil
 		h.note = "Mailbox invitation unavailable"

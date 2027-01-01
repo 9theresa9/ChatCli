@@ -39,6 +39,9 @@ func (h *Hub) focusLocked(peer string) error {
 		h.scope, h.active, h.note = scope, active, note
 		return err
 	}
+	if active != nil && active.incoming && !active.confirmed {
+		h.invitationChanged()
+	}
 	clear(h.links)
 	h.temporary, h.tempName, h.saved = nil, "", ""
 	return nil

@@ -82,6 +82,7 @@ func (n *Client) remember(id string, connected bool) error {
 				delete(n.known, id)
 				return e
 			}
+			h.TrackInvitations(&n.revision)
 			n.boxes[id] = h
 		}
 	}

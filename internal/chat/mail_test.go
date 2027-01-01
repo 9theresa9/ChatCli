@@ -423,3 +423,25 @@ func TestContactsOfflineRestart(t *testing.T) {
 		t.Fatal("duplicate or changed message")
 	}
 }
+
+func TestDirectOfferRefreshesContacts(t *testing.T) {
+	a, b := mailNode(t, t.TempDir(), "alice"), mailNode(t, t.TempDir(), "bob")
+	linkMail(t, a, b)
+	b.SelectPeer("")
+	path := t.TempDir() + "/file"
+	if err := os.WriteFile(path, []byte("test data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := a.Transfers()
+	work, err := h.Prepare(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work()
+	before := b.Revision()
+	h.Confirm()
+	eventuallyRoom(t, func() bool { return b.Revision() != before && b.Chats()[0].Invitation })
+	before = b.Revision()
+	h.Cancel()
+	eventuallyRoom(t, func() bool { return b.Revision() != before && !b.Chats()[0].Invitation })
+}

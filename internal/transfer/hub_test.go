@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -213,5 +214,40 @@ func TestCancelDuringReadAndOfferTimeout(t *testing.T) {
 	l.Receive(&Packet{ID: p.ID, Op: "accept"})
 	if l.Next() != nil {
 		t.Fatal("late accept")
+	}
+}
+
+func TestInvitationRevision(t *testing.T) {
+	for _, end := range []string{"accept", "decline", "cancel", "remote", "timeout", "disconnect"} {
+		t.Run(end, func(t *testing.T) {
+			h := New(t.TempDir())
+			var revision atomic.Uint64
+			h.TrackInvitations(&revision)
+			link := h.Attach("peer")
+			p := &Packet{Op: "offer", ID: strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), Name: "file", Size: 1}
+			link.Receive(p)
+			link.Receive(p)
+			if !h.Incoming() || revision.Load() != 1 {
+				t.Fatal("missing or duplicate notification")
+			}
+			switch end {
+			case "accept":
+				h.Answer(1, true)
+			case "decline":
+				h.Answer(1, false)
+			case "cancel":
+				h.Cancel()
+			case "remote":
+				link.Receive(&Packet{Op: "cancel", ID: p.ID})
+			case "timeout":
+				h.active.peers[link].last = time.Now().Add(-2 * idle)
+				link.Next()
+			case "disconnect":
+				link.Close()
+			}
+			if h.Incoming() || revision.Load() != 2 {
+				t.Fatal("stale invitation")
+			}
+		})
 	}
 }
