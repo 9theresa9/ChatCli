@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build ChatCli and compute checksums
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir dist
+          for os in linux windows; do
+            suffix=""
+            if [[ "$os" == windows ]]; then suffix=".exe"; fi
+            for arch in amd64 arm64; do
+              GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false \
+                -o "dist/chatcli-$os-$arch$suffix" .
+            done
+          done
+          cd dist
+          sha256sum chatcli-* > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chatcli
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: chatcli
+          path: dist
+      - name: Publish tagged binaries
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes chatcli-* SHA256SUMS.txt
