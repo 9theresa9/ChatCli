@@ -3,16 +3,45 @@ package network
 import (
 	"context"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
+
+// Association checks grant discovery permission. Ignore relative PATH
+// entries and executables that an unprivileged user could replace.
+func nmcliPath() string {
+	const fallback = "/usr/bin/nmcli"
+	path, err := exec.LookPath("nmcli")
+	if err != nil || !filepath.IsAbs(path) {
+		return fallback
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil || filepath.Base(path) != "nmcli" {
+		return fallback
+	}
+	for p := path; ; p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {
+			return fallback
+		}
+		if p == path && !info.Mode().IsRegular() || p != path && !info.IsDir() {
+			return fallback
+		}
+		if p == "/" {
+			return path
+		}
+	}
+}
 
 func association(i net.Interface) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	// Never initiate a scan. NetworkManager's active protected AP is required.
-	c := exec.CommandContext(ctx, "/usr/bin/nmcli", "-t", "-f", "ACTIVE,BSSID,SECURITY", "device", "wifi", "list", "ifname", i.Name, "--rescan", "no")
+	c := exec.CommandContext(ctx, nmcliPath(), "-t", "-f", "ACTIVE,BSSID,SECURITY", "device", "wifi", "list", "ifname", i.Name, "--rescan", "no")
 	c.Env = []string{"LC_ALL=C"}
 	out, e := c.Output()
 	if e != nil {
