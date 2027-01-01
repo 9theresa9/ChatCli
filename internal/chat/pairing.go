@@ -55,7 +55,7 @@ func (n *Client) CancelPair() bool {
 
 func (n *Client) approvedLocked(id string) bool {
 	if n.guided {
-		if n.radar.Paused() {
+		if n.wifiPausedLocked() {
 			return false
 		}
 		return n.known[id] || id != "" && n.permit.ID == id && n.permit.Valid(time.Now())
@@ -71,8 +71,14 @@ func (n *Client) approved(id string) bool {
 }
 
 func (n *Client) activate(s *session, selection uint64) bool {
+	var stopped privateDiscovery
 	n.mu.Lock()
-	defer n.mu.Unlock()
+	defer func() {
+		n.mu.Unlock()
+		if stopped != nil {
+			stopped.Close()
+		}
+	}()
 	select {
 	case <-n.ctx.Done():
 		return false
@@ -97,7 +103,7 @@ func (n *Client) activate(s *session, selection uint64) bool {
 		n.permit = network.Candidate{}
 	}
 	if n.radar != nil && n.vault == nil {
-		n.radar.Close()
+		stopped, n.radar = n.radar, nil
 	}
 	if e := n.remember(s.id, true); e != nil {
 		return false

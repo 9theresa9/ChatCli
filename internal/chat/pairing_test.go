@@ -260,3 +260,62 @@ func TestNetworkSnapshotsDuringSwitch(t *testing.T) {
 		t.Fatal("allowed mode switch after close")
 	}
 }
+
+type testDiscovery struct {
+	paused bool
+	close  func()
+}
+
+func (d *testDiscovery) List(time.Time) ([]network.Candidate, bool) {
+	return []network.Candidate{{ID: "candidate"}}, d.paused
+}
+func (d *testDiscovery) Guard(string) { d.paused = false }
+func (d *testDiscovery) Revoke()      { d.paused = true }
+func (d *testDiscovery) Paused() bool { return d.paused }
+func (d *testDiscovery) Close()       { d.close() }
+
+func TestDiscoveryDetachedBeforeClose(t *testing.T) {
+	n := testNode(t)
+	closed := false
+	n.radar = &testDiscovery{close: func() {
+		closed = true
+		if !n.mu.TryLock() {
+			t.Error("client lock held during discovery close")
+			return
+		}
+		defer n.mu.Unlock()
+		if n.radar != nil {
+			t.Error("client discovery still attached")
+		}
+	}}
+	if list, failed := n.Nearby(time.Now()); failed || len(list) != 1 || list[0].ID != "candidate" {
+		t.Fatal("discovery snapshot")
+	}
+	n.radar.Revoke()
+	if !n.WiFiPaused() {
+		t.Fatal("missing network pause")
+	}
+	n.Close()
+	if !closed || n.WiFiPaused() {
+		t.Fatal("client discovery still active")
+	}
+
+	r, err := OpenRoom(t.TempDir(), []byte("test password"), true, 0)
+	checkRoom(t, err)
+	closed = false
+	r.radar = &testDiscovery{close: func() {
+		closed = true
+		if !r.mu.TryLock() {
+			t.Error("room lock held during discovery close")
+			return
+		}
+		defer r.mu.Unlock()
+		if r.radar != nil {
+			t.Error("room discovery still attached")
+		}
+	}}
+	checkRoom(t, r.Close())
+	if !closed {
+		t.Fatal("room discovery still active")
+	}
+}

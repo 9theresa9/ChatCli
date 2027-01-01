@@ -18,9 +18,11 @@ func (n *Client) RememberWiFi(enable bool) string {
 		if n.vault.Update(func(t *history.Tx) error { return t.Remove(remembered) }) != nil {
 			return "Cannot remove network permission."
 		}
-		radar.Revoke()
-		if radar.Paused() {
-			n.pauseWiFi()
+		if radar != nil {
+			radar.Revoke()
+			if radar.Paused() {
+				n.pauseWiFi()
+			}
 		}
 		return "Auto-connect off. Use /home then /lock before choosing Wi-Fi again."
 	}
@@ -60,7 +62,11 @@ func (n *Client) WiFiPaused() bool {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.radar.Paused()
+	return n.wifiPausedLocked()
+}
+
+func (n *Client) wifiPausedLocked() bool {
+	return n.radar != nil && n.radar.Paused()
 }
 
 func (n *Client) pauseWiFi() {

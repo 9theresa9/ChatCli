@@ -143,7 +143,7 @@ func (r *Room) Start(a network.Adapter) error {
 	r.radar = radar
 	r.wg.Add(2)
 	go r.acceptRoom()
-	go r.seek()
+	go r.seek(radar)
 	return nil
 }
 func (r *Room) Close() error {
@@ -154,14 +154,18 @@ func (r *Room) shutdown() {
 	r.mu.Lock()
 	r.cancel()
 	r.permit = ""
+	radar := r.radar
+	r.radar = nil
 	if r.listener != nil {
 		r.listener.Close()
-		r.radar.Close()
 	}
 	for _, c := range r.peers {
 		c.Close()
 	}
 	r.mu.Unlock()
+	if radar != nil {
+		radar.Close()
+	}
 	r.wg.Wait()
 	r.mu.Lock()
 	clear(r.meta.Key)
@@ -192,7 +196,7 @@ func (r *Room) acceptRoom() {
 		}
 	}
 }
-func (r *Room) seek() {
+func (r *Room) seek(radar discovery) {
 	defer r.wg.Done()
 	attempt := 0
 	tick := time.NewTicker(time.Second)
@@ -203,8 +207,12 @@ func (r *Room) seek() {
 			return
 		case now := <-tick.C:
 			attempt++
-			items, _ := r.radar.List(now)
+			items, _ := radar.List(now)
 			r.mu.Lock()
+			if r.ctx.Err() != nil {
+				r.mu.Unlock()
+				return
+			}
 			for _, d := range items {
 				l := r.meta.List
 				join := l.Group == "" && d.ID == r.permit && now.Before(r.until)

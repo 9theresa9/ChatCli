@@ -63,7 +63,7 @@ type Room struct {
 	seq         uint64
 	adapter     network.Adapter
 	transport   *network.Transport
-	radar       *network.Radar
+	radar       discovery
 	listener    net.Listener
 	peers       map[string]net.Conn
 	colors      map[string]int
