@@ -211,3 +211,58 @@ func TestDirectRetryDuringMailboxCommit(t *testing.T) {
 		t.Fatal("direct retry did not receive the committed decision", reply)
 	}
 }
+
+func TestHostedOfferStopsAfterDecision(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := history.Create(filepath.Join(dir, "private.db"), []byte("test passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	path := filepath.Join(dir, "send.txt")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"staged", "sent", "delete failed"} {
+		h := Archived(dir, vault, false)
+		if err := h.Focus(stage); err != nil {
+			t.Fatal(err)
+		}
+		read, err := h.Prepare(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read()
+		h.Confirm()
+		id := h.active.offer.ID
+		if err := h.MailResult(id, "Queued", time.Now().Unix()-1); err != nil {
+			t.Fatal(err)
+		}
+		l := h.Attach(stage)
+		if stage != "staged" {
+			if offer := l.Next(); offer == nil || offer.Op != "offer" {
+				t.Fatal("missing offer")
+			}
+		}
+		if stage == "delete failed" {
+			if err := vault.Close(); err != nil {
+				t.Fatal(err)
+			}
+			l.Receive(&Packet{ID: id, Op: "done"})
+			if !strings.Contains(h.Status(), "disk") {
+				t.Error("queue failure was hidden")
+			}
+		} else if err := h.MailResult(id, "Delivered", 0); err != nil {
+			t.Fatal(err)
+		}
+		if stage == "sent" {
+			if p := l.Next(); p == nil || p.ID != id || p.Op != "cancel" {
+				t.Error("direct invitation not withdrawn")
+			}
+		}
+		if p := l.Next(); p != nil {
+			t.Errorf("%s: emitted stale %s after decision", stage, p.Op)
+		}
+		l.Close()
+	}
+}

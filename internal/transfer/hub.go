@@ -37,6 +37,7 @@ type stream struct {
 }
 type job struct {
 	uploading       bool
+	clearFailed     bool // the peer has already answered, retry only local cleanup
 	remote          *Link
 	directRetry     *Link // matching direct offer received during a mailbox commit
 	created, hosted int64
@@ -116,7 +117,7 @@ func (h *Hub) finish(l *Link, note string, success bool) {
 			return
 		}
 		if !h.clearOffer() {
-			h.note = "Cannot update file queue. Check disk."
+			j.clearFailed = true
 			return
 		}
 	}
@@ -285,6 +286,9 @@ func (h *Hub) Status() string {
 	j := h.active
 	if j == nil {
 		return h.note
+	}
+	if j.clearFailed {
+		return "Cannot update file queue. Check disk and use /cancel to clear it."
 	}
 	if !j.incoming && !j.confirmed && j.data == nil {
 		return "Reading file...  Esc Cancel or /cancel"

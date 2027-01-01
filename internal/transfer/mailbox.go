@@ -13,7 +13,7 @@ import (
 func (h *Hub) MailUpload(first int) (Packet, []byte, error) {
 	h.mu.Lock()
 	j := h.active
-	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.number <= first || j.uploading || len(j.peers) > 0 || j.hosted != 0 || time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
+	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.number <= first || j.clearFailed || j.uploading || len(j.peers) > 0 || j.hosted != 0 || time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
 		h.mu.Unlock()
 		return Packet{}, nil, nil
 	}
@@ -50,7 +50,18 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 		}
 		return err
 	}
+	// A signed receipt can race a direct retry. Drop an unsent offer or
+	// withdraw one already sent before releasing the local queue slot.
+	for l := range j.peers {
+		if l.control == nil {
+			l.control = &Packet{ID: id, Op: "cancel"}
+		} else if l.control.Op == "offer" && l.control.ID == id {
+			l.control = nil
+		}
+		delete(j.peers, l)
+	}
 	if !h.clearOffer() {
+		j.clearFailed = true
 		return history.ErrLocked
 	}
 	h.active = nil

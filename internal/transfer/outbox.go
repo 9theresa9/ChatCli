@@ -44,7 +44,7 @@ func (h *Hub) restore() error {
 }
 func (h *Hub) invite(l *Link) {
 	j := h.active
-	if !h.durable() || j == nil || j.incoming || j.uploading || j.peers[l] != nil || l.control != nil || j.hosted > time.Now().Unix() {
+	if !h.durable() || j == nil || j.incoming || j.clearFailed || j.uploading || j.peers[l] != nil || l.control != nil || j.hosted > time.Now().Unix() {
 		return
 	}
 	s := &stream{last: time.Now()}
