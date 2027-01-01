@@ -144,3 +144,10 @@ type alternateListener struct{ net.Listener }
 func (l *alternateListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.ParseIP("192.168.1.10"), Port: l.Listener.Addr().(*net.TCPAddr).Port}
 }
+
+func TestNearbyWithoutDiscovery(t *testing.T) {
+	n := testNode(t)
+	if list, failed := n.Nearby(time.Now()); list != nil || failed {
+		t.Fatalf("inactive discovery returned %v, failed=%v", list, failed)
+	}
+}

@@ -1,6 +1,7 @@
 package network
 
 import (
+	"errors"
 	"fmt"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"golang.org/x/net/ipv4"
@@ -93,6 +94,7 @@ func parseBeacon(data []byte, src net.IP, a Adapter, self string, now time.Time)
 type Radar struct {
 	trusted string
 	once    sync.Once
+	done    chan struct{}
 	rx, tx  *net.UDPConn
 	dst     *net.UDPAddr
 	group   bool
@@ -103,6 +105,7 @@ type Radar struct {
 
 func (r *Radar) Close() {
 	r.once.Do(func() {
+		close(r.done)
 		r.rx.Close()
 		if r.tx != r.rx {
 			r.tx.Close()
@@ -151,7 +154,7 @@ func DiscoverRoom(a Adapter, self string, port, color int) (*Radar, error) {
 const roomPort = 47940
 
 func discover(a Adapter, self string, port, color int, group bool, trusted string) (*Radar, error) {
-	r := &Radar{group: group, trusted: trusted}
+	r := &Radar{group: group, trusted: trusted, done: make(chan struct{})}
 	if group && a.prefix == nil {
 		for i := 0; i < 10; i++ {
 			c, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: roomPort + i})
@@ -211,6 +214,11 @@ func discover(a Adapter, self string, port, color int, group bool, trusted strin
 func (r *Radar) loop(a Adapter, self string, data []byte) {
 	var buf [113]byte
 	for {
+		select {
+		case <-r.done:
+			return
+		default:
+		}
 		if !r.permitted(a) {
 			return
 		}
@@ -221,6 +229,9 @@ func (r *Radar) loop(a Adapter, self string, data []byte) {
 				}
 			}
 		} else if _, err := r.tx.WriteToUDP(data, r.dst); err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
 			break
 		}
 		until := time.Now().Add(2 * time.Second)
@@ -228,6 +239,9 @@ func (r *Radar) loop(a Adapter, self string, data []byte) {
 		for i := 0; i < 64; i++ {
 			size, src, err := r.rx.ReadFromUDP(buf[:])
 			if err != nil {
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
 				if e, ok := err.(net.Error); ok && e.Timeout() {
 					break
 				}
@@ -245,7 +259,11 @@ func (r *Radar) loop(a Adapter, self string, data []byte) {
 		}
 		// Bound packet processing even on a noisy network.
 		if d := time.Until(until); d > 0 {
-			time.Sleep(d)
+			select {
+			case <-r.done:
+				return
+			case <-time.After(d):
+			}
 		}
 	}
 	r.mu.Lock()

@@ -380,12 +380,20 @@ func (n *Client) Current() *Online {
 	return nil
 }
 
-func (n *Client) Self() string                                     { return n.devices.Self.String() }
-func (n *Client) LAN() bool                                        { return n.lan }
-func (n *Client) Snapshot() identity.Profile                       { return n.devices.Snapshot() }
-func (n *Client) Events() <-chan Event                             { return n.events }
-func (n *Client) Done() <-chan struct{}                            { return n.done }
-func (n *Client) Nearby(now time.Time) ([]network.Candidate, bool) { return n.radar.List(now) }
+func (n *Client) Self() string               { return n.devices.Self.String() }
+func (n *Client) LAN() bool                  { return n.lan }
+func (n *Client) Snapshot() identity.Profile { return n.devices.Snapshot() }
+func (n *Client) Events() <-chan Event       { return n.events }
+func (n *Client) Done() <-chan struct{}      { return n.done }
+func (n *Client) Nearby(now time.Time) ([]network.Candidate, bool) {
+	n.mu.Lock()
+	radar := n.radar
+	n.mu.Unlock()
+	if radar == nil {
+		return nil, false
+	}
+	return radar.List(now)
+}
 func (n *Client) Disconnect() {
 	if s := n.current(); s != nil {
 		s.Close()
