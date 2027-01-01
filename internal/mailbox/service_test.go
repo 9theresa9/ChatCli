@@ -278,3 +278,20 @@ func TestLostReplyRestartExpiry(t *testing.T) {
 		t.Fatal("expired content", e)
 	}
 }
+
+func TestServiceCloseIdempotent(t *testing.T) {
+	s, err := OpenService(filepath.Join(t.TempDir(), "relay"), [][2]string{{actor(t).Self, actor(t).Self}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	for _, err := range []error{s.Close(), <-closed, s.Close()} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.db.View(func(*bolt.Tx) error { return nil }); err != bolt.ErrDatabaseNotOpen {
+		t.Fatal("relay database still open")
+	}
+}

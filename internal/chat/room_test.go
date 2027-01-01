@@ -226,3 +226,16 @@ func TestRoomReceipts(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestRoomCloseIdempotent(t *testing.T) {
+	r, err := OpenRoom(t.TempDir(), []byte("test password"), true, 0)
+	checkRoom(t, err)
+	closed := make(chan error, 1)
+	go func() { closed <- r.Close() }()
+	checkRoom(t, r.Close())
+	checkRoom(t, <-closed)
+	checkRoom(t, r.Close())
+	if r.key != nil || r.meta.Key != nil {
+		t.Fatal("room keys retained after close")
+	}
+}

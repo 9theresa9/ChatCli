@@ -69,6 +69,8 @@ type Room struct {
 	dialing     map[string]bool
 	slots       chan struct{}
 	done        chan struct{}
+	closeOnce   sync.Once
+	closeErr    error
 	wg          sync.WaitGroup
 	permit      string
 	until       time.Time

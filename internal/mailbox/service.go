@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -21,6 +22,8 @@ type Service struct {
 	pairs         map[[2]string]bool
 	slots         chan struct{}
 	done, stopped chan struct{}
+	closeOnce     sync.Once
+	closeErr      error
 }
 
 func OpenService(path string, pairs [][2]string) (*Service, error) {
@@ -55,7 +58,14 @@ func OpenService(path string, pairs [][2]string) (*Service, error) {
 	go s.cleanup()
 	return s, nil
 }
-func (s *Service) Close() error { close(s.done); <-s.stopped; return s.db.Close() }
+func (s *Service) Close() error {
+	s.closeOnce.Do(func() {
+		close(s.done)
+		<-s.stopped
+		s.closeErr = s.db.Close()
+	})
+	return s.closeErr
+}
 func (s *Service) cleanup() {
 	defer close(s.stopped)
 	tick := time.NewTicker(time.Minute)

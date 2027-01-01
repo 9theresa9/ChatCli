@@ -141,6 +141,10 @@ func (r *Room) Start(a network.Adapter) error {
 	return nil
 }
 func (r *Room) Close() error {
+	r.closeOnce.Do(r.shutdown)
+	return r.closeErr
+}
+func (r *Room) shutdown() {
 	r.mu.Lock()
 	close(r.done)
 	r.permit = ""
@@ -158,7 +162,7 @@ func (r *Room) Close() error {
 	r.window = nil
 	r.transport = nil
 	r.meta = roomMeta{}
-	return r.store.Close()
+	r.closeErr = r.store.Close()
 }
 func (r *Room) acceptRoom() {
 	defer r.wg.Done()
