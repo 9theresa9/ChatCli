@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
-	"github.com/9theresa9/ChatCli/internal/extension"
 	"os"
 	"path/filepath"
 
 	"github.com/9theresa9/ChatCli/internal/desktop"
+	"github.com/9theresa9/ChatCli/internal/extension"
 	"github.com/9theresa9/ChatCli/internal/ui"
 )
 
@@ -19,6 +20,19 @@ func main() {
 }
 
 func start() error {
+	// Only this exact subcommand may contact GitHub. Check before
+	// initializing the config directory, desktop session or chat storage.
+	if len(os.Args) > 1 && os.Args[1] == "update-check" {
+		if len(os.Args) != 2 {
+			return fmt.Errorf("Usage: chatcli update-check")
+		}
+		message, err := checkUpdate(context.Background(), version, releaseTransport())
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, message)
+		return err
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return fmt.Errorf("no config directory")
@@ -57,7 +71,7 @@ func start() error {
 	if flag.NArg() > 0 {
 		action = flag.Arg(0)
 		if legacy || flag.NArg() != 1 || (action != "start" && action != "stop" && action != "status" && action != "_background") {
-			return fmt.Errorf("Usage: chatcli [start|status|stop]")
+			return fmt.Errorf("Usage: chatcli [start|status|stop|update-check]")
 		}
 	}
 	return desktop.Run(action, o)
