@@ -153,7 +153,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					n, body, ok := parseReply(name)
 					if !ok {
 						u.note = replyHelp
-					} else if err := u.room.Reply(n, named(m.name, body)); err != nil {
+					} else if err := u.room.Reply(n, chat.RoomText(m.name, body)); err != nil {
 						u.note = err.Error()
 					} else {
 						u.note, m.overlay = "", ""
@@ -441,7 +441,7 @@ func (u *roomUI) enter(line string) {
 		if strings.TrimSpace(line) == "" {
 			return
 		}
-		if u.room.Send(named(u.editor.name, unescape(line))) != nil {
+		if u.room.Send(chat.RoomText(u.editor.name, unescape(line))) != nil {
 			u.note = "Not saved. Check message length or disk space."
 		} else {
 			u.end = 0

@@ -104,3 +104,29 @@ func TestSearchLockedAndSimulation(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomSenderSearch(t *testing.T) {
+	r, e := chat.OpenRoom(t.TempDir(), []byte("test password"), true, 1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	if r.Create("sample") != nil || r.Send("Bob: lunch") != nil {
+		t.Fatal("setup")
+	}
+	u := roomUI{room: r, page: talking, editor: model{console: &console{name: "Team: Luna", plain: true}, width: 96, height: 20}}
+	u.refresh()
+	for _, line := range []string{"hello", "/reply 1 answer"} {
+		u.Update(tea.PasteMsg{Content: line})
+		u.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+	for filter, count := range map[string]int{"from:Bob": 0, "from:Team": 0, `from:"Team: Luna"`: 2, "from:me": 3} {
+		q, e := chat.ParseSearch(filter)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = r.Search(q, 1); e != nil || len(q.Hits) != count {
+			t.Errorf("%s: %v %v", filter, q.Hits, e)
+		}
+	}
+}

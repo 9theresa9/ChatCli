@@ -120,6 +120,7 @@ func (r *Room) Reply(number int, body string) error {
 		}
 	}
 	_, text := splitStamp(p.Text)
+	_, text = displayPost(text)
 	if err := r.sendLocked(quote(number, p.Author, text).String() + " " + body); err != nil {
 		return errors.New("Reply not saved. Check message length and storage.")
 	}

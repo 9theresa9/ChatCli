@@ -147,3 +147,18 @@ func TestAdapterPasswordEscape(t *testing.T) {
 		t.Fatal("not back at home")
 	}
 }
+
+func TestAdvancedWrongPass(t *testing.T) {
+	dir := t.TempDir()
+	n, err := chat.Open(chat.Config{Dir: dir, Pass: []byte("test password"), ContactsOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	a := launcher{launch: &launch{dir: dir, background: n}}
+	a.askPass(3)
+	a.password.insert("wrong password")
+	if a.passwordKey(tea.KeyPressMsg{Code: tea.KeyEnter}) != nil || a.choice != 0 || a.password.note == "" || len(a.password.input) != 0 || !n.Resume([]byte("test password")) {
+		t.Fatal("wrong password left active session")
+	}
+}

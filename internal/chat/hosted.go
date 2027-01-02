@@ -49,7 +49,7 @@ func (x exchange) send(l letter, data []byte) (int64, error) {
 
 // Give slow relays a finite share of the serial poller, including all
 // receipt uploads and drops. Only the local copy has a round deadline.
-func (n *Client) syncMailbox(id string, s subscription) error {
+func (n *Client) syncMailbox(id string, s *subscription) error {
 	ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
 	defer cancel()
 	s.ctx = ctx
@@ -60,7 +60,7 @@ func (n *Client) syncMailbox(id string, s subscription) error {
 	if files == nil {
 		return denied
 	}
-	x := exchange{&s, mailbox.Remote{Origin: s.Origin, Self: n.Self(), Peer: id, Sign: n.office.key, HTTP: s.http}, files}
+	x := exchange{s, mailbox.Remote{Origin: s.Origin, Self: n.Self(), Peer: id, Sign: n.office.key, HTTP: s.http}, files}
 	incoming, e := x.remote.Do(s.ctx, "list", mailbox.Item{})
 	if e != nil {
 		return e
@@ -77,7 +77,7 @@ func (n *Client) syncMailbox(id string, s subscription) error {
 	if online || !s.Ready {
 		return issue
 	}
-	rows, read, e := n.outgoing(id, s.First)
+	rows, read, e := n.outgoing(id, s.First, &s.readCursor)
 	if e != nil {
 		return e
 	}
@@ -93,8 +93,8 @@ func (n *Client) syncMailbox(id string, s subscription) error {
 			return e
 		}
 	}
-	if read != "" && !n.connected(id) {
-		if _, e = x.send(letter{Kind: "read", ID: read}, nil); e != nil {
+	if read.id != "" && !n.connected(id) {
+		if _, e = x.send(letter{Kind: "read", ID: read.id}, nil); e != nil {
 			return e
 		}
 		if e = n.ackRead(id, read); e != nil {
@@ -219,10 +219,15 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 	return e
 }
 
+type pendingRead struct {
+	index uint64
+	id    string
+}
+
 // A bounded window prevents a disconnected mailbox from scanning the archive.
-func (n *Client) outgoing(id string, first int) ([]DirectRow, string, error) {
+func (n *Client) outgoing(id string, first int, cursor *uint64) ([]DirectRow, pendingRead, error) {
 	var rows []DirectRow
-	var read string
+	var read pendingRead
 	e := n.vault.View(func(t *history.Tx) error {
 		var log directLog
 		if ok, e := t.Get("log/"+id, &log); !ok || e != nil || !log.Verified {
@@ -248,38 +253,65 @@ func (n *Client) outgoing(id string, first int) ([]DirectRow, string, error) {
 				rows = append(rows, r)
 			}
 		}
-		pos, e := log.Reads.front(t, "reads/"+id)
-		if e != nil {
-			return e
-		}
-		if pos > 0 {
-			r, e := readDirect(t, id, pos)
+		// Skip direct-only entries without consuming them. Pause on an
+		// eligible receipt until the relay confirms it or direct delivery wins.
+		q := log.Reads
+		q.Head = max(q.Head, *cursor)
+		for inspected := 0; q.Head < q.Tail && inspected < 64; inspected++ {
+			pos, e := q.front(t, "reads/"+id)
 			if e != nil {
 				return e
 			}
-			if r.Number > first {
-				read = r.ID
+			if pos > first {
+				row, e := readDirect(t, id, pos)
+				if e != nil {
+					return e
+				}
+				if row.Sent {
+					return history.ErrLocked
+				}
+				read = pendingRead{index: q.Head + 1, id: row.ID}
+				break
 			}
+			q.Head++
+			*cursor = q.Head
 		}
 		return nil
 	})
 	return rows, read, e
 }
-func (n *Client) ackRead(id, read string) error {
+func (n *Client) ackRead(id string, read pendingRead) error {
 	return n.vault.Update(func(t *history.Tx) error {
 		var l directLog
 		if ok, e := t.Get("log/"+id, &l); !ok || e != nil || !l.Verified {
 			return denied
 		}
-		pos, e := l.Reads.front(t, "reads/"+id)
+		if read.index <= l.Reads.Head || read.index > l.Reads.Tail {
+			return nil
+		}
+		key := "reads/" + id
+		q := l.Reads
+		q.Head = read.index - 1
+		pos, e := q.front(t, key)
 		if e != nil || pos == 0 {
 			return e
 		}
 		r, e := readDirect(t, id, pos)
-		if e != nil || r.ID != read {
+		if e != nil || r.ID != read.id {
 			return e
 		}
-		if e = l.Reads.pop(t, "reads/"+id); e != nil {
+		// Fill the acknowledged slot with the direct-only head before
+		// popping. This keeps the old queue format and costs one extra write.
+		if q.Head != l.Reads.Head {
+			head, err := l.Reads.front(t, key)
+			if err != nil {
+				return err
+			}
+			if err = t.Put(fmt.Sprintf("%s/%d", key, read.index), head); err != nil {
+				return err
+			}
+		}
+		if e = l.Reads.pop(t, key); e != nil {
 			return e
 		}
 		return t.Put("log/"+id, l)

@@ -81,12 +81,12 @@ func (h *Hub) load(j *job) bool {
 }
 
 // A failed deletion must not make a terminal offer eligible for retry.
-func (h *Hub) clearOffer() error {
+func (h *Hub) clearOffer(j *job) error {
 	if !h.durable() {
 		return nil
 	}
 	err := h.vault.Update(func(tx *history.Tx) error { return tx.Remove("offer/" + h.scope) })
-	h.active.clearFailed = err != nil
+	j.clearFailed = err != nil
 	return err
 }
 

@@ -264,3 +264,62 @@ func TestRoomRejectsWorkDuringShutdown(t *testing.T) {
 		t.Fatal("closed room accepted work")
 	}
 }
+
+func TestRoomSearchDamage(t *testing.T) {
+	dir := t.TempDir()
+	r, e := OpenRoom(dir, []byte("test password"), true, 1)
+	checkRoom(t, e)
+	defer r.Close()
+	checkRoom(t, r.Create("sample"))
+	checkRoom(t, r.Send("first"))
+	files, e := filepath.Glob(filepath.Join(dir, "data", "*", "Sent", "Chat", "*.enc"))
+	checkRoom(t, e)
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	checkRoom(t, os.Rename(files[0], files[0]+".missing"))
+	err := r.Search(mustSearch(t, "first"), 1)
+	checkRoom(t, os.Rename(files[0]+".missing", files[0]))
+	if err == nil || !r.damaged || r.Send("second") == nil {
+		t.Fatal("search failed to stop writes")
+	}
+}
+
+func TestRoomBacklog(t *testing.T) {
+	if os.Getenv("CHATCLI_MEASURE_BACKLOG") != "1" {
+		t.Skip("opt-in loopback timing")
+	}
+	d := network.IsolatedLoopback()
+	a := node(t, d)
+	checkRoom(t, a.Create("sample"))
+	b := node(t, d)
+	invite(t, a, b)
+	b.stop()
+	eventuallyRoom(t, func() bool { return online(a.Room) == 1 })
+	const count = 256
+	for i := 0; i < count; i++ {
+		checkRoom(t, a.Send("synthetic backlog message"))
+	}
+	b.start()
+	deadline := time.Now().Add(24 * time.Second)
+	for {
+		a.mu.Lock()
+		connected := a.peers[b.self] != nil
+		a.mu.Unlock()
+		if connected {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no reconnect")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	start := time.Now()
+	for b.Count() < count && time.Since(start) < 30*time.Second {
+		time.Sleep(time.Millisecond)
+	}
+	if b.Count() != count {
+		t.Fatal(b.Count())
+	}
+	t.Logf("%d records: %v", count, time.Since(start))
+}

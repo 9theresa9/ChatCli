@@ -249,16 +249,15 @@ func (r *Room) Search(q *Search, slot int) error {
 			return ErrHistoryLocked
 		}
 		p, err := r.read(i - 1)
+		if err != nil {
+			err = r.corrupt()
+		}
 		r.mu.Unlock()
 		if err != nil {
-			return errors.New("Room history unavailable. Check storage.")
+			return fmt.Errorf("Room history unavailable. Sync and writes stopped. Check storage. %w", err)
 		}
 		at, text := splitStamp(p.Text)
-		_, body := SplitQuote(text)
-		name, _, ok := strings.Cut(body, ": ")
-		if !ok || !validLabel(name) {
-			name = ""
-		}
+		name, text := displayPost(text)
 		q.consider(SearchHit{Conversation: label, Number: i, At: at, Text: text}, p.Author, name, "", p.Author == r.self)
 	}
 	return nil

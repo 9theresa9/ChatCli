@@ -39,6 +39,9 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	j := h.active
+	if j != nil && j.incoming {
+		j = j.parked
+	}
 	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.offer.ID != id {
 		return nil
 	}
@@ -69,8 +72,12 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 		}
 		delete(j.peers, l)
 	}
-	if err := h.clearOffer(); err != nil {
+	if err := h.clearOffer(j); err != nil {
 		return err
+	}
+	if j != h.active {
+		h.active.parked = nil
+		return nil
 	}
 	h.active = nil
 	h.note = "File: " + state
@@ -111,7 +118,7 @@ func (h *Hub) MailOffer(ctx context.Context, p Packet) (string, error) {
 	if answer, err := h.decision(p.ID); err != nil || answer != "" {
 		return answer, err
 	}
-	if j := h.active; j != nil {
+	if j := h.active; j != nil && !j.canPark(nil) {
 		if j.incoming && j.remote != nil && j.matchesOffer(p) && j.confirmed {
 			return "accept", nil
 		}

@@ -549,3 +549,66 @@ func TestSendToLegacyQueueAdmission(t *testing.T) {
 		t.Fatal("archive differs from admitted message", rows, err)
 	}
 }
+
+func TestCrossedAttachments(t *testing.T) {
+	da, db := t.TempDir(), t.TempDir()
+	a, b := mailNode(t, da, "a"), mailNode(t, db, "b")
+	linkMail(t, a, b)
+	a.Disconnect()
+	waitIdle(t, a)
+	waitIdle(t, b)
+	for _, n := range []*Client{a, b} {
+		path := t.TempDir() + "/sample.txt"
+		checkRoom(t, os.WriteFile(path, []byte(n.Self()), 0600))
+		h := n.Transfers()
+		load, err := h.Prepare(path)
+		checkRoom(t, err)
+		load()
+		h.Confirm()
+		if !strings.Contains(h.Status(), "Pending") {
+			t.Fatal(h.Status())
+		}
+		n.Close()
+	}
+	a, b = mailNode(t, da, "a"), mailNode(t, db, "b")
+	linkMail(t, a, b)
+	x, y := a.Transfers(), b.Transfers()
+	eventuallyRoom(t, func() bool { return x.Incoming() || y.Incoming() || strings.Contains(x.Status(), "declined") })
+	if x.Incoming() == y.Incoming() {
+		t.Fatal(x.Status(), y.Status())
+	}
+	if y.Incoming() {
+		x, y = y, x
+	}
+	x.Answer(1, true)
+	eventuallyRoom(t, y.Incoming)
+	y.Answer(1, true)
+	eventuallyRoom(t, func() bool { return x.Saved() != "" && y.Saved() != "" })
+}
+
+func TestMailboxReadBoundary(t *testing.T) {
+	a, b := mailNode(t, t.TempDir(), "a"), mailNode(t, t.TempDir(), "b")
+	linkMail(t, a, b)
+	id := b.Self()
+	b.Close()
+	waitIdle(t, a)
+	for i := 1; i <= 2; i++ {
+		checkRoom(t, a.saveDirect(id, directMessage{ID: randomID(), At: time.Now().UnixMilli(), Text: "synthetic"}, false))
+		if !a.MarkRead(i) {
+			t.Fatal(i)
+		}
+	}
+	rows := a.Recent(2)
+	var cursor uint64
+	_, read, err := a.outgoing(id, 1, &cursor)
+	checkRoom(t, err)
+	if read.id != rows[1].ID {
+		t.Fatal("older direct-only receipt blocked mailbox")
+	}
+	checkRoom(t, a.ackRead(id, read))
+	p, e := a.mailOut(id)
+	checkRoom(t, e)
+	if p.Read != rows[0].ID {
+		t.Fatal("lost direct receipt")
+	}
+}

@@ -58,6 +58,9 @@ func (s *stream) timedOut(now time.Time, durable bool) bool {
 }
 
 type job struct {
+	// A crossed invitation temporarily owns the parked, already encrypted
+	// send. Its durable slot survives decline, link loss and process exit.
+	parked          *job
 	uploading       bool
 	clearFailed     bool // the peer has already answered, retry only local cleanup
 	remote          *Link
@@ -152,7 +155,7 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 			j.data = nil
 			return
 		}
-		if h.clearOffer() != nil {
+		if h.clearOffer(j) != nil {
 			return
 		}
 	}
@@ -167,7 +170,7 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 	if j.incoming && !j.confirmed {
 		h.invitationChanged()
 	}
-	h.active = nil
+	h.active = j.parked
 	h.note = note
 	if !j.incoming && j.confirmed {
 		h.note = fmt.Sprintf("File: %d delivered, %d declined or interrupted. %s", j.done, j.failed, note)
@@ -247,10 +250,26 @@ func (h *Hub) Confirm() {
 	}
 }
 
+// The parked slot contains metadata only. Never interrupt accepted data,
+// an in-flight upload or a failed attempt to clear a previous decision.
+func (j *job) canPark(l *Link) bool {
+	if j == nil || j.incoming || !j.confirmed || j.clearFailed || j.uploading {
+		return false
+	}
+	if len(j.peers) == 0 {
+		return l != nil || j.hosted != 0
+	}
+	s := j.peers[l]
+	return len(j.peers) == 1 && s != nil && s.phase == phaseWaiting
+}
+
 // A nil link represents an authenticated mailbox invitation. Both paths
 // publish exactly one invitation number and await the same user decision.
 func (h *Hub) beginInvitation(l *Link, p Packet) {
-	j := &job{offer: p, incoming: true}
+	j := &job{offer: p, incoming: true, parked: h.active}
+	if j.parked != nil {
+		delete(j.parked.peers, l)
+	}
 	if l == nil {
 		l = &Link{h: h, peer: h.scope}
 		h.links[l] = true
@@ -311,7 +330,7 @@ func (h *Hub) Cancel() {
 		return
 	}
 	if len(j.peers) == 0 {
-		if j.confirmed && h.clearOffer() != nil {
+		if j.confirmed && h.clearOffer(j) != nil {
 			return
 		}
 		h.note = "Cancelled"
@@ -434,7 +453,14 @@ func (l *Link) Receive(p *Packet) {
 			}
 			return
 		}
-		if j != nil || l.control != nil || !validOffer(*p) {
+		valid := validOffer(*p)
+		park := h.durable() && valid && l.control == nil && j.canPark(l)
+		// Crossed direct offers use the smaller ID first. Its sender
+		// stays in phaseWaiting until the peer actually answers.
+		if park && j.peers[l] != nil && j.offer.ID < p.ID {
+			return
+		}
+		if (j != nil && !park) || l.control != nil || !valid {
 			if l.control == nil && (j == nil || j.offer.ID != p.ID) {
 				l.control = &Packet{ID: p.ID, Op: "cancel"}
 			}
