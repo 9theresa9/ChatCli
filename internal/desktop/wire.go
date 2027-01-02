@@ -21,9 +21,10 @@ type request struct {
 	Plain, Still bool
 }
 type input struct {
-	Key   *tea.KeyPressMsg
-	Paste *tea.PasteMsg
-	Size  *tea.WindowSizeMsg
+	Blurred *bool `json:",omitempty"`
+	Key     *tea.KeyPressMsg
+	Paste   *tea.PasteMsg
+	Size    *tea.WindowSizeMsg
 }
 type response struct {
 	Bell   bool `json:",omitempty"`
