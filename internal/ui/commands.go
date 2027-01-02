@@ -15,6 +15,7 @@ import (
 )
 
 type console struct {
+	manage      messageManager
 	nextSearch  *chat.Search
 	pendingCode *codeDraft
 	pendingAI   *assistantDraft
@@ -53,7 +54,7 @@ func (u *console) format(e chat.Event) string {
 
 func suffix(id string) string { return id[len(id)-8:] }
 
-const help = "/lan [private IPv4]  /local  /addr  /status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID\n/history [N]   " + replyHelp + "\n" + searchHelp + "\n" + notifyHelp + "\n" + chat.RelayHelp + "\n" + actionHelp
+const help = "/lan [private IPv4]  /local  /addr  /status  /friends  /color 1..10  /disconnect  /exit\n/trust ID alias  /forget ID  /connect /ip4/.../tcp/.../p2p/ID\n/history [N]   " + replyHelp + "\n" + searchHelp + "\n" + notifyHelp + "\n" + chat.RelayHelp + "\n" + privateHelp
 
 func (u *console) custom(line string) (string, bool) {
 	if u == nil {

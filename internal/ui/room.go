@@ -258,7 +258,7 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "/quit", "/exit":
 					return u, tea.Quit
 				case "/help":
-					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp + "\n" + searchHelp + "\n" + notifyHelp + "\n" + actionHelp + "\n/mention N text · /background on|off · /confirm all includes offline members"
+					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp + "\n" + searchHelp + "\n" + notifyHelp + "\n" + actionHelp + "\n" + groupHelp + "\n/mention N text · /background on|off · /confirm all includes offline members"
 				case "/members":
 					u.page = members
 				case "/invite":
@@ -646,7 +646,7 @@ func (u *roomUI) View() tea.View {
 			if p.ID == s.Self {
 				state += "  Me"
 			}
-			add(fmt.Sprintf("%2d  %s  %s  %s", i+1, mini(plain, p.Color), chat.Nickname(p.ID), state))
+			add(fmt.Sprintf("%2d  %s  %s  %s", i+1, mini(plain, p.Color), u.memberLabel(p.ID), state))
 		}
 		prompt = "  Esc Back"
 		if s.Owner == s.Self {
@@ -708,7 +708,7 @@ func (u *roomUI) View() tea.View {
 }
 
 func (u *roomUI) postLine(p chat.Post) string {
-	name := chat.Nickname(p.Author)
+	name := u.memberLabel(p.Author)
 	if u.snapshot.Self == p.Author {
 		name = "Me"
 	}

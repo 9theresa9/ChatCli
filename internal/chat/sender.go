@@ -13,7 +13,7 @@ func RoomText(name, body string) string {
 	if !validLabel(name) {
 		name = ""
 	}
-	if name == "" && !strings.HasPrefix(body, senderPrefix) && !strings.HasPrefix(body, "[reply #") && !strings.HasPrefix(body, changePrefix) {
+	if name == "" && !strings.HasPrefix(body, senderPrefix) && !strings.HasPrefix(body, "[reply #") && !strings.HasPrefix(body, changePrefix) && !strings.HasPrefix(body, roomToolPrefix) {
 		return body
 	}
 	return senderPrefix + strconv.Quote(name) + "] " + body

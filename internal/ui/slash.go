@@ -28,6 +28,7 @@ func (u *roomUI) actions() []actionItem {
 		items = append(items, actionItem{"/invite", "Invite someone"})
 	}
 	items = append(items, actionItem{"/background", "on | off · stay online after /home"}, actionItem{"/mention", "Member number and message"})
+	items = append(items, groupActions...)
 	return u.editor.withCustom(append(append(items, chatActions...), sharedActions...))
 }
 func (m *model) withCustom(items []actionItem) []actionItem {
@@ -47,7 +48,7 @@ func (m *model) actions() []actionItem {
 			base = advancedActions
 		}
 		base = append(slices.Clone(base), sharedActions...)
-		return m.withCustom(append([]actionItem{{"/mirror", "[end] | N delete confirm"}, {"/timeline", "[page] local and linked history"}, {"/unread", "Jump to first unread"}, {"/lock", "Lock private chats"}, {"/chats", "List or select with N"}, {"/relay", "id | via H [K] | allow/usage A B | off"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...))
+		return m.withCustom(append([]actionItem{{"/schedule", "Time and text | list | cancel ID"}, {"/remind", "N time | list | cancel ID"}, {"/forward", "N full peer ID · preview first"}, {"/mirror", "[end] | N delete confirm"}, {"/timeline", "[page] local and linked history"}, {"/unread", "Jump to first unread"}, {"/lock", "Lock private chats"}, {"/chats", "List or select with N"}, {"/relay", "id | via H [K] | allow/usage A B | off"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...))
 	}
 	if m.easy == nil {
 		return m.withCustom(advancedActions)

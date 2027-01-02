@@ -145,6 +145,8 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 			fail()
 		}
 		n.workers.Go(func() { sweepRead(n.ctx, n.vault, n.expireRead, fail) })
+		n.planWake = make(chan struct{}, 1)
+		n.workers.Go(n.runSchedule)
 	}
 	n.startAccept(ln, n.lan)
 	if cfg.ContactsOnly {
@@ -203,6 +205,7 @@ type Client struct {
 	background       bool
 	vault            *history.Store
 	workers          sync.WaitGroup
+	planWake         chan struct{}
 	Files            *transfer.Hub
 	adapter          network.Adapter
 	devices          *identity.Book
