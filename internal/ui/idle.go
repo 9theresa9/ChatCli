@@ -12,12 +12,17 @@ import (
 // Access belongs to the terminal event loop or to the desktop lease holder
 // while detached. Network activity and redraws never extend the deadline.
 type idleLock struct {
-	interval time.Duration
-	last     time.Time
+	dir, language string
+	alerts        *alerts
+	interval      time.Duration
+	last          time.Time
 }
 
 func (p *idleLock) command(line string) (string, bool) {
 	f := strings.Fields(line)
+	if len(f) > 0 && f[0] == "/settings" {
+		return p.settings(f), true
+	}
 	if len(f) == 0 || f[0] != "/autolock" {
 		return "", false
 	}
