@@ -46,11 +46,16 @@ func ReadSource(path string) (string, []byte, error) {
 	return name, data, nil
 }
 
-func openSource(path string, limit int) (string, *os.File, int, error) {
+func unquotePath(path string) string {
 	path = strings.TrimSpace(path)
 	if len(path) >= 2 && (path[0] == '"' || path[0] == '\'') && path[len(path)-1] == path[0] {
 		path = path[1 : len(path)-1]
 	}
+	return path
+}
+
+func openSource(path string, limit int) (string, *os.File, int, error) {
+	path = unquotePath(path)
 	bad := fmt.Errorf("Choose a local regular file (1 byte to %d MiB). No links or device names.", limit>>20)
 	name := filepath.Base(path)
 	if !textsafe.Printable(path, 4096) || !safeName(name) || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") || strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":") {

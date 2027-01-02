@@ -184,7 +184,7 @@ func TestFolderFilterAndExpiry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	read, err := h.PrepareFolder(dir)
+	read, err := h.PrepareFolder("'" + dir + "'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestFolderFilterAndExpiry(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "nested"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	read, err = h.PrepareFolder(dir)
+	read, err = h.PrepareFolder("'" + dir + "'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,5 +270,31 @@ func TestLargeCancellationAndLegacyAdmission(t *testing.T) {
 	p.Name = "unsafe.png"
 	if validLarge(p) {
 		t.Fatal("picture allocation gate bypassed")
+	}
+}
+
+func TestLargeRejectsShortIntermediateChunk(t *testing.T) {
+	h := privateHub(t)
+	h.Policy("/filelimit", "32")
+	l := h.Attach("peer")
+	defer l.Close()
+	p := Packet{ID: strings.Repeat("a", 32), Op: "offer", Name: "notes.bin", Size: Limit + 1, Digest: strings.Repeat("b", 64), Resume: true}
+	l.Receive(&p)
+	h.Answer(1, true)
+	if ack := l.Next(); ack == nil || ack.Op != "accept" {
+		t.Fatal("missing initial acceptance")
+	}
+	l.Receive(&Packet{ID: p.ID, Op: "data", Data: make([]byte, Chunk-1)})
+	if reply := l.Next(); reply == nil || reply.Op != "cancel" {
+		t.Fatal("short non-final block admitted")
+	}
+	if err := h.vault.View(func(tx *history.Tx) error {
+		var f largeFile
+		if exists, err := tx.Get(streamSlot(h.scope, false), &f); err != nil || exists {
+			return history.ErrLocked
+		}
+		return nil
+	}); err != nil {
+		t.Fatal("saved a misaligned checkpoint", err)
 	}
 }

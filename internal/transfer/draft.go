@@ -84,10 +84,7 @@ var errFolder = errors.New("Choose a local absolute folder containing only 1..16
 // Never follow links, traverse subdirectories or silently skip an entry.
 // Bound the directory read itself as well as the combined snapshot.
 func (h *Hub) PrepareFolder(path string) (func(), error) {
-	path = strings.TrimSpace(path)
-	if len(path) > 1 && path[0] == '"' && path[len(path)-1] == '"' {
-		path = path[1 : len(path)-1]
-	}
+	path = unquotePath(path)
 	if !filepath.IsAbs(path) || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") || strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":") {
 		return nil, errFolder
 	}
