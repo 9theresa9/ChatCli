@@ -133,7 +133,11 @@ type Entry struct {
 }
 
 func (n *Client) Entries(end int) ([]Entry, error) {
-	id := n.Focus()
+	return n.EntriesFor(n.Focus(), end)
+}
+
+// EntriesFor binds an export to the contact selected at confirmation time.
+func (n *Client) EntriesFor(id string, end int) ([]Entry, error) {
 	rows, e := n.directHistory(id, end, 100)
 	if e != nil {
 		return nil, e
