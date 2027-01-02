@@ -28,19 +28,27 @@ func Generate() (Keys, error) {
 	return Keys{Public: *pub, Secret: *priv}, nil
 }
 func verify(id string, data, sig []byte) bool {
-	if len(id) != 52 || len(sig) != 64 {
-		return false
-	}
-	p, e := peer.Decode(id)
-	if e != nil || p.String() != id {
-		return false
-	}
-	key, e := p.ExtractPublicKey()
-	if e != nil {
+	key, e := deviceKey(id)
+	if e != nil || len(sig) != 64 {
 		return false
 	}
 	ok, e := key.Verify(data, sig)
 	return e == nil && ok
+}
+
+func deviceKey(id string) (crypto.PubKey, error) {
+	if len(id) != 52 {
+		return nil, ErrInvalid
+	}
+	p, e := peer.Decode(id)
+	if e != nil || p.String() != id {
+		return nil, ErrInvalid
+	}
+	key, e := p.ExtractPublicKey()
+	if e != nil || key.Type() != crypto.Ed25519 {
+		return nil, ErrInvalid
+	}
+	return key, nil
 }
 
 type Item struct {

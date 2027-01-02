@@ -8,6 +8,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
@@ -26,19 +29,79 @@ type Service struct {
 	closeErr      error
 }
 
+const MaxDevices = 10
+const MaxPairs = MaxDevices * (MaxDevices - 1) / 2
+
+// ValidatePairs accepts one entry per unordered pair of ChatCli devices.
+func ValidatePairs(pairs [][2]string) error {
+	if len(pairs) < 1 || len(pairs) > MaxPairs {
+		return ErrInvalid
+	}
+	ids := make(map[string]bool)
+	seen := make(map[[2]string]bool)
+	for _, p := range pairs {
+		if p[0] == p[1] || seen[p] {
+			return ErrInvalid
+		}
+		for _, id := range p {
+			if !ids[id] {
+				if _, err := deviceKey(id); err != nil {
+					return err
+				}
+				ids[id] = true
+				if len(ids) > MaxDevices {
+					return ErrInvalid
+				}
+			}
+		}
+		seen[p] = true
+		seen[[2]string{p[1], p[0]}] = true
+	}
+	return nil
+}
+
+// Keep the database inside the selected directory. Never initialize a
+// different file if the existing entry changes between inspection and open.
+func openDatabase(path string, flags int, mode os.FileMode) (*os.File, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	prior, err := root.Lstat(name)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		flags |= os.O_EXCL
+	case err != nil:
+		return nil, err
+	case !prior.Mode().IsRegular():
+		return nil, errors.New("mailbox database must be a regular file")
+	default:
+		flags &^= os.O_CREATE
+	}
+	f, err := root.OpenFile(name, flags, mode)
+	if err != nil {
+		return nil, err
+	}
+	current, err := f.Stat()
+	if err != nil || !current.Mode().IsRegular() || prior != nil && !os.SameFile(prior, current) || runtime.GOOS != "windows" && current.Mode().Perm()&0077 != 0 {
+		f.Close()
+		return nil, errors.New("unsafe mailbox database or permissions")
+	}
+	return f, nil
+}
+
 func OpenService(path string, pairs [][2]string) (*Service, error) {
-	if len(pairs) < 1 || len(pairs) > 45 {
-		return nil, ErrInvalid
+	if err := ValidatePairs(pairs); err != nil {
+		return nil, err
 	}
 	s := &Service{pairs: make(map[[2]string]bool), slots: make(chan struct{}, 4), done: make(chan struct{}), stopped: make(chan struct{})}
 	for _, p := range pairs {
-		if p[0] == p[1] || len(p[0]) != 52 || len(p[1]) != 52 {
-			return nil, ErrInvalid
-		}
 		s.pairs[p] = true
 		s.pairs[[2]string{p[1], p[0]}] = true
 	}
-	db, e := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
+	db, e := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second, OpenFile: openDatabase})
 	if e != nil {
 		return nil, e
 	}
@@ -128,10 +191,12 @@ func sweep(t *bolt.Tx, now int64) error {
 const nonceLimit = 4096
 
 // Actor IDs have a fixed length. Keep the replay window intact across
-// restarts and all pairings, with at most half the slots per signer.
-func nonceFull(req *bolt.Bucket, actor string) bool {
+// restarts and all pairings. Each direction polls every 2s, so up to
+// 91 requests survive the 121s window plus one sweep interval. Leave
+// room for transfers while retaining the original hard cap per signer.
+func (s *Service) nonceFull(req *bolt.Bucket, actor string) bool {
 	total := req.Stats().KeyN
-	if total >= nonceLimit {
+	if total >= max(nonceLimit, len(s.pairs)*192) {
 		return true
 	}
 	if total < nonceLimit/2 {
@@ -185,7 +250,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, h *http.Request) {
 		if req.Get(nonce) != nil {
 			return ErrInvalid
 		}
-		if nonceFull(req, q.Actor) {
+		if s.nonceFull(req, q.Actor) {
 			return errFull
 		}
 		if e := req.Put(nonce, binary.BigEndian.AppendUint64(nil, uint64(now+121))); e != nil {
