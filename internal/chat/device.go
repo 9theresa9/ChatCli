@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -102,9 +103,19 @@ func legacyKey(path string) ([]byte, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 256 {
 		return nil, history.ErrLocked
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, history.ErrLocked
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 257))
+	if err != nil || int64(len(raw)) != info.Size() {
+		clear(raw)
+		return nil, history.ErrLocked
 	}
 	key, err := crypto.UnmarshalPrivateKey(raw)
 	if err != nil || key.Type() != crypto.Ed25519 {
