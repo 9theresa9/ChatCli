@@ -267,9 +267,6 @@ func (j *job) canPark(l *Link) bool {
 // publish exactly one invitation number and await the same user decision.
 func (h *Hub) beginInvitation(l *Link, p Packet) {
 	j := &job{offer: p, incoming: true, parked: h.active}
-	if j.parked != nil {
-		delete(j.parked.peers, l)
-	}
 	if l == nil {
 		l = &Link{h: h, peer: h.scope}
 		h.links[l] = true
@@ -454,14 +451,19 @@ func (l *Link) Receive(p *Packet) {
 			return
 		}
 		valid := validOffer(*p)
-		park := h.durable() && valid && l.control == nil && j.canPark(l)
-		// Crossed direct offers use the smaller ID first. Its sender
-		// stays in phaseWaiting until the peer actually answers.
-		if park && j.peers[l] != nil && j.offer.ID < p.ID {
+		park := h.durable() && valid && j.canPark(l)
+		if l.control != nil {
+			// Confirm may have staged our offer since Next. Only that
+			// unsent offer can yield the control slot to an incoming one.
+			if !park || l.control.Op != "offer" || l.control.ID != j.offer.ID {
+				return
+			}
+		} else if park && j.peers[l] != nil && j.offer.ID < p.ID {
+			// Both offers are already on the wire. The smaller ID goes first.
 			return
 		}
-		if (j != nil && !park) || l.control != nil || !valid {
-			if l.control == nil && (j == nil || j.offer.ID != p.ID) {
+		if (j != nil && !park) || !valid {
+			if j == nil || j.offer.ID != p.ID {
 				l.control = &Packet{ID: p.ID, Op: "cancel"}
 			}
 			return
@@ -470,6 +472,12 @@ func (l *Link) Receive(p *Packet) {
 		if err != nil {
 			h.note = "Cannot read file invitation history. Check disk."
 			return
+		}
+		if park {
+			// Next must re-invite after either a replayed decision or a
+			// new invitation finishes. Keep the durable send intact.
+			delete(j.peers, l)
+			l.control = nil
 		}
 		if decision != "" {
 			l.control = &Packet{ID: p.ID, Op: decision}
