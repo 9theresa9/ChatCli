@@ -533,7 +533,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					} else {
 						m.overlay = "  /home Go home    /quit Quit    // Send a slash\n" + replyHelp + "\n" + searchHelp + "\n" + notifyHelp
 						if m.Persistent() {
-							m.overlay += "\n" + chat.RelayHelp + "\n" + actionHelp
+							m.overlay += "\n" + chat.RelayHelp + "\n" + privateHelp
 						}
 					}
 				default:

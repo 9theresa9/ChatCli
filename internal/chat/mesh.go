@@ -23,6 +23,8 @@ type RoomView struct {
 	Pending                    string
 }
 type Participant struct {
+	Alias  string
+	Admin  bool
 	ID     string
 	Color  int
 	Online bool
@@ -49,7 +51,7 @@ func (r *Room) ViewFrom(first, end int) RoomView {
 		} else if r.colors[id] != 0 {
 			m.Color = r.colors[id]
 		}
-		v.Members = append(v.Members, Participant{id, m.Color, id == r.self || r.peers[id] != nil})
+		v.Members = append(v.Members, Participant{ID: id, Color: m.Color, Online: id == r.self || r.peers[id] != nil, Alias: r.meta.Aliases[id], Admin: id != l.Owner && r.moderator(id) != ""})
 	}
 	sort.Slice(v.Members, func(i, j int) bool { return v.Members[i].ID < v.Members[j].ID })
 	if r.radar != nil {
@@ -390,6 +392,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 	expected := g.Resume
 	var mirror *mirrorPage
 	var ackReceipt *receipt
+	var lastGrant *roomGrant
 	for {
 		page, ok := r.page(c, id, list.Version, cursor, ack)
 		if !ok {
@@ -405,6 +408,11 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 			return err
 		}); e != nil {
 			return
+		}
+		if page.Grant == lastGrant {
+			page.Grant = nil
+		} else {
+			lastGrant = page.Grant
 		}
 		page.ReceiptAck = ackReceipt
 		if files != nil {
@@ -447,6 +455,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 const roomBatch = 4
 
 type roomPage struct {
+	Grant               *roomGrant       `json:",omitempty"`
 	Mirror              *mirrorPage      `json:",omitempty"`
 	Receipt, ReceiptAck *receipt         `json:",omitempty"`
 	File                *transfer.Packet `json:",omitempty"`
@@ -462,12 +471,15 @@ func (r *Room) page(c net.Conn, id string, v uint64, cursor, ack int) (roomPage,
 	if r.damaged || cursor < 0 || cursor > r.store.Count() || r.peers[id] != c || v != l.Version || !l.allows(id, v) {
 		return roomPage{}, false
 	}
-	p := roomPage{Version: v, Ack: ack, Next: cursor}
+	p := roomPage{Version: v, Ack: ack, Next: cursor, Grant: r.meta.Grant}
 	if e := r.store.View(func(tx *history.Tx) error { _, m, e := frontReceipt(tx, r.receiptKey(id)); p.Receipt = m; return e }); e != nil {
 		r.corrupt()
 		return roomPage{}, false
 	}
 	budget := 39000
+	if p.Grant != nil {
+		budget -= 1024 // At most nine IDs plus roster digest and signature.
+	}
 	for p.Next < r.store.Count() && len(p.Posts) < roomBatch && p.Next-cursor < 256 {
 		m, e := r.read(p.Next)
 		if e != nil {
@@ -498,6 +510,9 @@ func (r *Room) ingest(c net.Conn, id string, v uint64, p roomPage) bool {
 	defer r.mu.Unlock()
 	l := r.meta.List
 	if r.damaged || p.Next < 0 || len(p.Posts) > roomBatch || r.peers[id] != c || v != l.Version || v != p.Version || !l.allows(id, v) {
+		return false
+	}
+	if err := r.acceptGrant(p.Grant); err != nil {
 		return false
 	}
 	for _, m := range p.Posts {

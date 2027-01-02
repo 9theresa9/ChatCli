@@ -66,6 +66,10 @@ For two helpers, verify and authorize both separately. Both endpoints use `/rela
 - **Deletion** removes a message with `/delete N confirm` or all text in this conversation with `/delete all confirm`. Repeat per conversation. Deletion clears local pending items and syncs to your linked computers. Recipients retain their own copies. In-flight deliveries may finish. Stable IDs remain for replay protection and encrypted blocks can remain on disk. `/burn 60` schedules deletion of newly read incoming messages after 60 seconds, including on next unlock if closed. Use `/burn 0` to stop scheduling new expirations.
 - **Own computers only**. Verify each pair directly. On both sides use `/device id`, then `/device link OTHER_FULL_ID confirm`. This authorizes access to **all private text history** and deletion. Each device keeps independent keys. `/mirror [end]` shows 20 synchronized private copies, and `/mirror N delete confirm` queues removal back to the source, which propagates it to its other linked devices. Use `/timeline [page]` to merge 20 local positions with a window of 20 linked copies, filtered to the selected peer and currently linked sources. Each page is sorted by device time. The view shows pending deletion confirmations and never marks messages read. Each pair needs direct contact. Files and device keys are excluded. In a room, admit each computer separately, then repeat with the room-specific IDs to synchronize deletions. Membership still gates history. `/device unlink ID` stops future sync and keeps existing copies.
 
+For verified private chats, use `/schedule 30m TEXT` (also local HH:MM or RFC3339) or `/remind N 30m`. Append `list` or `cancel ID` to either command to manage that chat’s tasks. Up to 64 local tasks can be scheduled within a year. Overdue tasks run at next unlock. Deleting history leaves scheduled sends intact. Use `/forward N FULL_PEER_ID` to preview text, then repeat with `confirm` within a minute.
+
+In a room or private chat, `/jump N` and `/lastread` show a message. `/clear` lists deletion options. Preview a range with `/select 10-20` or a local date with `/select on:2027-01-02` (recent 100). Use `/select cancel` or `/select delete confirm` within a minute. Deletion syncs to linked devices.
+
 ## Search and reply
 
 Use these commands inside an unlocked private chat (including advanced and line modes) or a group room. They are unavailable in temporary local tests. Type `/help` for a reminder.
@@ -131,6 +135,8 @@ At home or in an open room, use `/rooms` to list saved slot numbers and `/room N
 Use `/members` to see who's online. The owner can remove members. Authorized members can chat while the owner is offline. New members can sync messages sent after they joined. Catch-up requires an authorized device that still has the messages. Removal may take time to reach disconnected devices and cannot erase copies they already received.
 
 Press **PgUp** or **PgDn** to browse history. Use `/tail -n 50` for recent messages, `/history 0` to hide earlier messages, or `/history --all` to browse everything in pages. These choices never delete records. Use `/leave` to lock the room. Reopen it with `/room N` and choose how much history to display.
+
+Use `/notice`, `/pinmsg`, `/joins`, `/alias`, `/poll`, `/vote` and `/results` in rooms. Votes are public. The owner can grant content moderation with `/admin MEMBER on` and revoke it with `off`. Only the owner changes membership. See [room permissions](docs/rooms.md) for delegation, @all and membership changes.
 
 ## Photos and files
 

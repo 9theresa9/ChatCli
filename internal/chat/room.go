@@ -39,6 +39,9 @@ type roster struct {
 	Signature          []byte
 }
 type roomMeta struct {
+	Grant    *roomGrant        `json:",omitempty"`
+	Aliases  map[string]string `json:",omitempty"`
+	Events   []MemberEvent     `json:",omitempty"`
 	Received map[string]int
 	Key      []byte
 	List     roster
@@ -229,6 +232,9 @@ func unlockRoom(dir string, pass []byte, create bool, color int) (*Room, error) 
 	if r.meta.Color < 1 || r.meta.Color > 10 || l.Group != "" && (!l.valid() || !l.allows(r.self, l.Version)) {
 		return nil, history.ErrLocked
 	}
+	if !r.meta.validTools() {
+		return nil, history.ErrLocked
+	}
 	if e = r.store.Index(func(raw []byte) (history.Entry, error) {
 		p, e := r.decode(raw)
 		return history.Entry{Author: p.Author, Seq: p.Seq, Self: p.Author == r.self}, e
@@ -266,19 +272,20 @@ func (r *Room) save(l roster) error {
 		return history.ErrLocked
 	}
 	meta := r.meta
-	meta.List = l
+	oldVersion := meta.List.Version
+	meta.updateRoster(l)
 	meta.Received = maps.Clone(meta.Received)
 	for id := range meta.Received {
 		if l.Members[id].Since != r.meta.List.Members[id].Since {
 			delete(meta.Received, id)
 		}
 	}
-	b := encoded(meta)
-	defer clear(b)
-	if e := r.store.SaveMeta(b); e != nil {
+	if e := r.saveMeta(meta); e != nil {
 		return e
 	}
-	r.meta = meta
+	if oldVersion != l.Version {
+		r.window = nil
+	}
 	r.fileMembers(l)
 	for id, c := range r.peers {
 		if !l.allows(id, l.Version) {
@@ -369,13 +376,18 @@ func (r *Room) record(p Post) error {
 	if e := r.store.View(func(tx *history.Tx) error { _, err := tx.Get(changeKey("room", roomTarget(p)), &state); return err }); e != nil {
 		return r.corrupt()
 	}
+	tool := parseRoomTool(body)
 	if state.Deleted {
 		p.Text = ""
 		c = change{}
+		tool = roomTool{}
 	}
 	number := r.store.Count() + 1
 	if e = r.store.AppendBatch([]history.Entry{{Author: p.Author, Seq: p.Seq, Self: p.Author == r.self, Data: encoded(p), OnAppend: func(tx *history.Tx) error {
 		if _, err := tx.Get("muted", &muted); err != nil {
+			return err
+		}
+		if err := indexTool(tx, tool, p, number); err != nil {
 			return err
 		}
 		if err := applyChange(tx, "room", p.Author, c, number); err != nil {
@@ -399,7 +411,7 @@ func (r *Room) record(p Post) error {
 		r.window = nil
 		return nil
 	}
-	muted = muted && !strings.Contains(body, "@"+r.self)
+	muted = muted && !strings.Contains(body, "@"+r.self) && !(tool.kind == "all" && r.authorizedTool(p, tool))
 	r.extensions.Publish(r.ctx, extension.Message{Muted: muted, ID: l.Group, Room: true, Outgoing: p.Author == r.self, At: time.Now()})
 	return nil
 }

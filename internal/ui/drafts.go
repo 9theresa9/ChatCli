@@ -35,6 +35,9 @@ func (m *model) bindDraft(store draftStore, scope string) {
 		return
 	}
 	m.flushDraft()
+	if m.console != nil {
+		m.manage = messageManager{}
+	}
 	if m.draft.scope != "" && !m.pathMode {
 		m.clearDraft()
 	}

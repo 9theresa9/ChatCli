@@ -216,6 +216,13 @@ func (m *model) inboxCommand(line string) bool {
 		m.showContacts()
 		return true
 	}
+	switch cmd {
+	case "/select", "/forward", "/schedule", "/remind", "/delete", "/jump", "/lastread", "/timeline":
+		if m.shownPeer != "" && m.shownPeer != m.Focus() {
+			m.overlay = "Conversation changed. Check the chat and try again."
+			return true
+		}
+	}
 	result, handled := m.privateCommand(line)
 	if !handled {
 		return false
@@ -231,7 +238,13 @@ func (m *model) inboxCommand(line string) bool {
 	if contact && m.Focus() != "" {
 		m.contactPage = contactThread
 	}
-	if cmd == "/timeline" || cmd == "/unread" || cmd == "/mirror" || cmd == "/stars" || cmd == "/thread" || cmd == "/history" || cmd == "/earlier" || cmd == "/tail" {
+	switch cmd {
+	case "/select":
+		m.history = nil
+		m.refreshInbox()
+		m.overlay = result
+		return true
+	case "/jump", "/clear", "/lastread", "/schedule", "/remind", "/forward", "/timeline", "/unread", "/mirror", "/stars", "/thread", "/history", "/earlier", "/tail":
 		m.overlay = result
 		return true
 	}

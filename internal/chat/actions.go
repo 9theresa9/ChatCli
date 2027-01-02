@@ -225,6 +225,7 @@ func (r *Room) displayPost(p *Post, number int) error {
 		return nil
 	}
 	p.At, p.Text = splitStamp(p.Text)
+	tool := parseRoomTool(p.Text)
 	original := p.Text
 	if c := parseChange(original); c.kind == "thread" {
 		original = c.body
@@ -233,6 +234,10 @@ func (r *Room) displayPost(p *Post, number int) error {
 		return project(tx, "room", roomTarget(*p), number, &p.Text, &p.Display)
 	}); err != nil {
 		return err
+	}
+	if tool.kind != "" && !p.Edited && !p.Recalled && !p.Deleted {
+		p.Text = r.showTool(*p, tool)
+		return nil
 	}
 	if p.Edited {
 		name, _ := displayPost(original)
@@ -281,6 +286,9 @@ func (r *Room) Change(kind string, num int, body string) error {
 		return ErrReplyNumber
 	}
 	_, raw := splitStamp(p.Text)
+	if kind == "edit" && parseRoomTool(raw).kind != "" {
+		return errors.New("Recall the group command and post a replacement.")
+	}
 	if parseChange(raw).hidden() {
 		return ErrReplyNumber
 	}

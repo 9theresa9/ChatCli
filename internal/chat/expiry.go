@@ -15,6 +15,18 @@ type expiry struct {
 }
 
 func schedule(tx *history.Tx, scope string, num int) error {
+	// A frame acknowledges visible rows from newest to oldest. Preserve
+	// the furthest actually read position, irrespective of that order.
+	key := "lastread/" + scope
+	var last int
+	if _, err := tx.Get(key, &last); err != nil {
+		return err
+	}
+	if num > last {
+		if err := tx.Put(key, num); err != nil {
+			return err
+		}
+	}
 	var seconds int
 	if _, e := tx.Get("burn/"+scope, &seconds); e != nil || seconds == 0 {
 		return e

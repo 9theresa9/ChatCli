@@ -11,9 +11,10 @@ import (
 	"github.com/9theresa9/ChatCli/internal/chat"
 )
 
-const actionHelp = "/edit N text · /recall N · /thread N [text] · /react N emoji · /readers N\n/star N · /unstar N · /stars [end] · /delete N|all confirm · /burn SECONDS\n/pin on|off · /mute on|off · /diag · /autolock MINUTES · /device id · /device link ID confirm\n/queue · /paste · /deletefile N|all confirm · /ai (preview, config, test) · /bot stats\n" + codeHelp
+const actionHelp = "/edit N text · /recall N · /thread N [text] · /react N emoji · /readers N\n/star N · /unstar N · /stars [end] · /delete N|all confirm · /burn SECONDS\n/pin on|off · /mute on|off · /diag · /autolock MINUTES · /device id · /device link ID confirm\n/queue · /paste · /deletefile N|all confirm · /ai (preview, config, test) · /bot stats\n" + codeHelp + "\n/jump N · /lastread · /clear · " + selectHelp
 
 var sharedActions = []actionItem{
+	{"/jump", "Show message N"}, {"/lastread", "Show the last read position"}, {"/select", "Range or date · preview before deletion"}, {"/clear", "Review deletion options"},
 	{"/edit", "N new message"}, {"/recall", "N · withdraw your message"}, {"/react", "N emoji or - to remove"}, {"/thread", "N [reply] · show thread or reply"}, {"/star", "N · save locally"}, {"/unstar", "N · remove favorite"}, {"/stars", "[ending number] · local favorites"}, {"/pin", "on | off"}, {"/mute", "on | off"}, {"/delete", "N | all, then confirm · linked devices"}, {"/readers", "N · read and unread"}, {"/burn", "0..86400 seconds after reading"}, {"/device", "id | link ID confirm | unlink ID"}, {"/diag", "Local connection status"}, {"/autolock", "0..1440 idle minutes"}, {"/ai", "Preview tasks, config or test"}, {"/code", "LANG text"}, {"/codefile", "LANG absolute_path"}, {"/codeconfirm", "Send code preview"}, {"/codecancel", "Discard code preview"}, {"/copy", "N · plaintext clipboard"},
 }
 
@@ -51,6 +52,8 @@ func (u *console) conversationAction(c conversation, line string) (string, bool)
 		body = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(line, cmd)), arg))
 	}
 	switch cmd {
+	case "/clear":
+		return "Current conversation · deletion also syncs to linked devices.\n/delete N confirm · /delete all confirm\n" + selectHelp + "\n/deletefile N|all confirm · local attachments only. Scheduled sends are separate.", true
 	case "/diag":
 		return c.Diagnostics(), true
 	case "/pin", "/mute":
@@ -138,6 +141,9 @@ func (u *console) conversationAction(c conversation, line string) (string, bool)
 }
 
 func (u *console) privateTools(line string) (string, bool) {
+	if text, ok := u.manage.command(u.Client, line); ok {
+		return text, true
+	}
 	f := strings.Fields(line)
 	if len(f) == 0 {
 		return "", false
@@ -192,6 +198,12 @@ func (u *roomUI) roomTools(line string) (string, bool) {
 	f := strings.Fields(line)
 	if len(f) == 0 || u.room == nil {
 		return "", false
+	}
+	if text, ok := u.editor.manage.command(u.room, line); ok {
+		return text, true
+	}
+	if text, ok := u.groupTools(line); ok {
+		return text, true
 	}
 	if line == "/device id" {
 		return "Your room device ID: " + u.snapshot.Self, true
