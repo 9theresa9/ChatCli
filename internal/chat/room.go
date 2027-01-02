@@ -378,7 +378,7 @@ func (r *Room) record(p Post) error {
 		if _, err := tx.Get("muted", &muted); err != nil {
 			return err
 		}
-		if err := applyChange(tx, "room", p.Author, c); err != nil {
+		if err := applyChange(tx, "room", p.Author, c, number); err != nil {
 			return err
 		}
 		if !c.hidden() && p.Author != r.self && !state.Deleted && !state.Recalled {

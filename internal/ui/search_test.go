@@ -130,3 +130,32 @@ func TestRoomSenderSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestRoomSearchNext(t *testing.T) {
+	r, err := chat.OpenRoom(t.TempDir(), []byte("test password"), true, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.Create("demo"); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		if err := r.Send("needle"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := &roomUI{room: r, page: talking, editor: model{console: &console{plain: true}}}
+	u.search("/search needle")
+	if !strings.Contains(u.editor.overlay, "/search next") || strings.Count(u.editor.overlay, "needle") != 8 {
+		t.Fatal(u.editor.overlay)
+	}
+	u.search("/search next")
+	if strings.Count(u.editor.overlay, "needle") != 2 || u.editor.nextSearch != nil {
+		t.Fatal(u.editor.overlay)
+	}
+	u.search("/search next")
+	if !strings.Contains(u.note, "No next page") {
+		t.Fatal(u.note)
+	}
+}

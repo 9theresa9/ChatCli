@@ -26,12 +26,70 @@ type Search struct {
 	Older, Truncated bool
 	keyword, from    string
 	after, before    time.Time
+	ends             map[string]int
+	continuing       bool
+	cursor           searchKey
 }
 
 type SearchHit struct {
 	Conversation, Sender, Text string
 	Number                     int
 	At                         int64
+	source                     string
+}
+
+// Equal timestamps are common. Compare the full source identity rather than
+// its display suffix, then the stable local position, independent of scan order.
+type searchKey struct {
+	at     int64
+	source string
+	number int
+}
+
+func (h SearchHit) key() searchKey { return searchKey{h.At, h.source, h.Number} }
+func (a searchKey) precedes(b searchKey) bool {
+	if a.at != b.at {
+		return a.at > b.at
+	}
+	if a.source != b.source {
+		return a.source < b.source
+	}
+	return a.number > b.number
+}
+
+// Next keeps the filters and high-water marks, never the previous snippets.
+// Finish the current window before moving to older records in every log.
+func (q *Search) Next() *Search {
+	if !q.Truncated && !q.Older {
+		return nil
+	}
+	next := *q
+	next.Hits = nil
+	next.Older, next.Truncated = false, false
+	next.continuing = true
+	if q.Truncated {
+		next.cursor = q.Hits[len(q.Hits)-1].key()
+	} else {
+		next.Page++
+		next.cursor = searchKey{}
+	}
+	return &next
+}
+
+func (q *Search) sourceWindow(source string, count int) (int, int) {
+	if q.ends == nil {
+		q.ends = make(map[string]int)
+	}
+	if !q.continuing {
+		q.ends[source] = count
+	}
+	return q.window(min(count, q.ends[source]))
+}
+
+// IncludesRoom never prompts for a newly created or previously skipped room.
+func (q *Search) IncludesRoom(slot int) bool {
+	_, ok := q.ends[fmt.Sprintf("room %d", slot)]
+	return !q.continuing || ok
 }
 
 var errFilter = errors.New("Use a keyword, from:name, after:date or before:date. Dates use YYYY-MM-DD or RFC3339.")
@@ -121,6 +179,9 @@ func (q *Search) window(count int) (int, int) {
 }
 
 func (q *Search) consider(hit SearchHit, author, name, alias string, self bool) {
+	if q.cursor.source != "" && !q.cursor.precedes(hit.key()) {
+		return
+	}
 	if !q.after.IsZero() || !q.before.IsZero() {
 		t := time.UnixMilli(hit.At)
 		if hit.At == 0 || t.Before(q.after) || !q.before.IsZero() && t.After(q.before) {
@@ -160,7 +221,7 @@ func (q *Search) consider(hit SearchHit, author, name, alias string, self bool) 
 	}
 	hit.Text = snippet(hit.Text, 64)
 	i := 0
-	for i < len(q.Hits) && q.Hits[i].At >= hit.At {
+	for i < len(q.Hits) && !hit.key().precedes(q.Hits[i].key()) {
 		i++
 	}
 	q.Hits = slices.Insert(q.Hits, i, hit)
@@ -199,6 +260,12 @@ func (n *Client) Search(q *Search) error {
 	slices.Sort(ids)
 	friends := n.Snapshot().Friends
 	for _, id := range ids {
+		if _, ok := q.ends[id]; q.continuing && !ok {
+			if q.Scope == "current" {
+				return errors.New("Contact changed. Start a new search.")
+			}
+			continue
+		}
 		contact, ok := friends[id]
 		if !ok {
 			continue
@@ -209,7 +276,7 @@ func (n *Client) Search(q *Search) error {
 			if ok, err := tx.Get("log/"+id, &log); err != nil || !ok || !log.Verified {
 				return history.ErrLocked
 			}
-			first, end := q.window(log.Count)
+			first, end := q.sourceWindow(id, log.Count)
 			for i := end; i > first; i-- {
 				if n.ctx.Err() != nil {
 					return ErrHistoryLocked
@@ -228,7 +295,7 @@ func (n *Client) Search(q *Search) error {
 				if row.Sent {
 					author, alias = n.Self(), ""
 				}
-				q.consider(SearchHit{Conversation: label, Number: i, At: row.At, Text: row.Text}, author, row.Name, alias, row.Sent)
+				q.consider(SearchHit{source: id, Conversation: label, Number: i, At: row.At, Text: row.Text}, author, row.Name, alias, row.Sent)
 			}
 			return nil
 		})
@@ -246,8 +313,8 @@ func (r *Room) Search(q *Search, slot int) error {
 	if q.Scope != "current" && q.Scope != "rooms" && q.Scope != "all" {
 		return errScope
 	}
-	first, end := q.window(r.Count())
 	label := fmt.Sprintf("room %d", slot)
+	first, end := q.sourceWindow(label, r.Count())
 	for i := end; i > first; i-- {
 		r.mu.Lock()
 		if r.ctx.Err() != nil || r.damaged {
@@ -268,7 +335,7 @@ func (r *Room) Search(q *Search, slot int) error {
 		if p.Deleted || p.Hidden || p.Recalled {
 			continue
 		}
-		q.consider(SearchHit{Conversation: label, Number: i, At: p.At, Text: p.Text}, p.Author, p.Name, "", p.Author == r.self)
+		q.consider(SearchHit{source: label, Conversation: label, Number: i, At: p.At, Text: p.Text}, p.Author, p.Name, "", p.Author == r.self)
 	}
 	return nil
 }

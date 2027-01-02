@@ -21,12 +21,34 @@ func erase(tx *history.Tx, scope, target string, num int) error {
 }
 
 func prune(tx *history.Tx, key string, q *queue, removed map[int]bool) error {
+	// A head deletion can advance the cursor without rewriting any later
+	// entries. Keep compacting the tail only for gaps inside the queue.
+	for q.Head < q.Tail && len(removed) > 0 {
+		pos, err := q.front(tx, key)
+		if err != nil {
+			return err
+		}
+		if !removed[pos] {
+			break
+		}
+		if err := q.pop(tx, key); err != nil {
+			return err
+		}
+		delete(removed, pos)
+	}
+	if len(removed) == 0 {
+		return nil
+	}
 	old := *q
 	q.Tail = q.Head
 	for ; old.Head < old.Tail; old.Head++ {
 		pos, err := old.front(tx, key)
 		if err != nil {
 			return err
+		}
+		if !removed[pos] && old.Head == q.Tail {
+			q.Tail++
+			continue
 		}
 		if err = tx.Remove(fmt.Sprintf("%s/%d", key, old.Head+1)); err != nil {
 			return err
@@ -45,6 +67,8 @@ func (n *Client) erasePrivate(tx *history.Tx, id string, num int) error {
 	if ok, e := tx.Get("log/"+id, &l); e != nil || !ok || num < 0 || num > l.Count {
 		return ErrReplyNumber
 	}
+	var positions []int
+	count := l.Count
 	target := ""
 	if num != 0 {
 		row, e := readDirect(tx, id, num)
@@ -55,10 +79,21 @@ func (n *Client) erasePrivate(tx *history.Tx, id string, num int) error {
 			return nil
 		}
 		target = directTarget(row, id, n.Self())
+		if e = privateActions(tx, id, l.Count); e != nil {
+			return e
+		}
+		positions, e = deletionPositions(tx, id, target, num, l.Count)
+		if e != nil {
+			return e
+		}
+		count = len(positions)
 	}
-	removed := map[int]bool{}
-	l.FirstUnread = 0
-	for i := 1; i <= l.Count; i++ {
+	out, reads := map[int]bool{}, map[int]bool{}
+	for j := range count {
+		i := j + 1
+		if num != 0 {
+			i = positions[j]
+		}
 		row, e := readDirect(tx, id, i)
 		if e != nil {
 			return e
@@ -69,30 +104,36 @@ func (n *Client) erasePrivate(tx *history.Tx, id string, num int) error {
 		c := parseChange(row.Text)
 		unread := !row.Sent && row.State != "Read" && row.State != "Recalled"
 		if num != 0 && i != num && !(c.hidden() && c.target == target) {
-			if unread && l.FirstUnread == 0 {
-				l.FirstUnread = i
-			}
-			continue
+			return history.ErrLocked
 		}
-		if unread {
-			l.Unread = max(0, l.Unread-1)
+		if row.Sent {
+			out[i] = true
+		} else if row.State == "Read" && !c.hidden() {
+			reads[i] = true
 		}
-		removed[i] = true
 		if e = erase(tx, id, directTarget(row, id, n.Self()), i); e != nil {
 			return e
 		}
 		ref := directRef{Deleted: true, Sent: row.Sent, ID: row.ID}
-		if e = tx.Put(privateKey(id, i), ref); e != nil {
+		if unread && num != 0 {
+			e = consumeUnread(tx, id, &l, i, ref)
+		} else {
+			e = tx.Put(privateKey(id, i), ref)
+		}
+		if e != nil {
 			return e
 		}
 		if e = journal(tx, syncRef{Peer: id, Number: i}); e != nil {
 			return e
 		}
 	}
-	if e := prune(tx, "out/"+id, &l.Out, removed); e != nil {
+	if num == 0 {
+		l.FirstUnread, l.Unread = 0, 0
+	}
+	if e := prune(tx, "out/"+id, &l.Out, out); e != nil {
 		return e
 	}
-	if e := prune(tx, "reads/"+id, &l.Reads, removed); e != nil {
+	if e := prune(tx, "reads/"+id, &l.Reads, reads); e != nil {
 		return e
 	}
 	return tx.Put("log/"+id, l)
@@ -120,6 +161,8 @@ func (r *Room) Delete(num int) error {
 	return r.erasePosts(num)
 }
 func (r *Room) erasePosts(num int) error {
+	count := r.store.Count()
+	var positions []int
 	target := ""
 	if num > 0 {
 		p, e := r.read(num - 1)
@@ -130,6 +173,16 @@ func (r *Room) erasePosts(num int) error {
 			return nil
 		}
 		target = roomTarget(p)
+		if err := r.roomActions(count); err != nil {
+			return err
+		}
+		if err := r.store.View(func(tx *history.Tx) error {
+			positions, e = deletionPositions(tx, "room", target, num, count)
+			return e
+		}); err != nil {
+			return err
+		}
+		count = len(positions)
 	}
 	// Read outside the writer transaction: Range and Lookup own their locks.
 	type item struct {
@@ -160,15 +213,22 @@ func (r *Room) erasePosts(num int) error {
 		r.window = nil
 		return err
 	}
-	for i := 1; i <= r.store.Count(); i++ {
+	for j := range count {
+		i := j + 1
+		if num != 0 {
+			i = positions[j]
+		}
 		p, e := r.read(i - 1)
 		if e != nil {
 			return r.corrupt()
 		}
 		_, text := splitStamp(p.Text)
 		c := parseChange(text)
-		if p.Deleted || num != 0 && i != num && !(c.hidden() && c.target == target) {
+		if p.Deleted {
 			continue
+		}
+		if num != 0 && i != num && !(c.hidden() && c.target == target) {
+			return r.corrupt()
 		}
 		p.Text = ""
 		batch = append(batch, item{i, p})

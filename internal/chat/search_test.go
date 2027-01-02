@@ -124,3 +124,70 @@ func TestRoomSearchPages(t *testing.T) {
 		t.Fatal("searched locked room")
 	}
 }
+
+func TestSearchContinuationAcrossContacts(t *testing.T) {
+	n := mailNode(t, t.TempDir(), "mine")
+	ids := []string{testNode(t).Self(), testNode(t).Self()}
+	for _, id := range ids {
+		n.Trust(id, "buddy")
+		n.mu.Lock()
+		err := n.remember(id, true)
+		n.mu.Unlock()
+		checkRoom(t, err)
+		for range 11 {
+			checkRoom(t, n.saveDirect(id, directMessage{ID: randomID(), Text: "needle", At: 1000}, false))
+		}
+	}
+	q := mustSearch(t, "scope:private needle")
+	seen := map[searchKey]bool{}
+	var prev searchKey
+	for page := 1; q != nil; page++ {
+		if len(q.Hits) != 0 || page > 3 {
+			t.Fatal("retained results or non-advancing cursor")
+		}
+		checkRoom(t, n.Search(q))
+		if len(q.Hits) > searchLimit {
+			t.Fatal("unbounded")
+		}
+		for _, hit := range q.Hits {
+			key := hit.key()
+			if seen[key] || len(seen) > 0 && !prev.precedes(key) || hit.Number > 11 {
+				t.Fatal("unstable page", key)
+			}
+			seen[key] = true
+			prev = key
+		}
+		if page == 1 {
+			checkRoom(t, n.saveDirect(ids[1], directMessage{ID: randomID(), Text: "needle", At: 500}, false))
+		}
+		q = q.Next()
+	}
+	if len(seen) != 22 {
+		t.Fatalf("missing hits: %d", len(seen))
+	}
+}
+
+func TestSearchContinuationToOlderWindow(t *testing.T) {
+	q := mustSearch(t, "needle")
+	const source = "room 1"
+	id := testNode(t).Self()
+	seen := map[int]bool{}
+	for q != nil {
+		start, end := q.sourceWindow(source, searchWindow+2)
+		for i := end; i > start; i-- {
+			if i <= 2 || i >= searchWindow-9 {
+				q.consider(SearchHit{source: source, Number: i, Text: "needle", At: int64(i)}, id, "", "", true)
+			}
+		}
+		for _, h := range q.Hits {
+			if seen[h.Number] {
+				t.Fatal("duplicate", h.Number)
+			}
+			seen[h.Number] = true
+		}
+		q = q.Next()
+	}
+	if len(seen) != 14 || !seen[1] {
+		t.Fatal(seen)
+	}
+}
