@@ -6,8 +6,8 @@
 
 - `desktop/command.go` 的 `Run` 解析配置根目录；`connect` 只在本机端点不存在时启动同一程序。进程工作目录固定在用户数据目录。Windows 使用当前用户 SID 的本机管道和进程令牌校验。Linux 使用个人目录里的 FIFO 和内核记录锁。端点检查失败就停止，不尝试 TCP。
 - `desktop/service.go` 的 `handle` 用独占锁保护交互窗口。控制请求可并发，状态只读原子标记。`desktop/display.go` 的 `terminal` 独占真实终端；后台的 `page` 只处理事件和输出画面，连接断开取消本次显示。检查尺寸、粘贴、光标和切页时先看 `display.show`。
-- `ui.Session.Attach` 重新附着时先走口令页。`history.Store.CheckPass` 复制密钥封装后退出读事务，再运行原 Argon2id 和认证解密。通过前不创建带联系人和聊天内容的页面。没有自动标已读。
-- `chat.Client.Detach` 取消未完成的配对授权和未确认附件预览，保留私聊连接和持久队列。退出界面时群和模拟会话由当前 UI 关闭。停机时服务取消窗口，等待独占锁，再调用 `Session.Close`、`Client.Shutdown`，关闭私聊库后才确认。锁定后不保留私聊客户端引用。
+- `ui.Session.Attach` 重新附着时先走口令页。`history.Store.CheckPass` 复制密钥封装后退出读事务，再运行原 Argon2id 和认证解密。通过前不创建带联系人和聊天内容的页面。只有前台会话中完整可见的消息行可自动标为已读，详见 `ui/read.go`。
+- `chat.Client.Detach` 取消未完成的配对授权和未确认附件预览，保留私聊连接和持久队列。退出界面时仅显式允许后台的群保留在 Session，其他群与模拟会话关闭。停机时服务取消窗口，等待独占锁，再调用 `Session.Close`、`Client.Shutdown`，关闭私聊库后才确认。锁定后不保留私聊客户端引用。
 
 ## 私聊输入与落盘
 
@@ -18,8 +18,8 @@
 ## 重连与回执
 
 - `chat/inbox.go` 的 `reconnect` 只拨已验证的候选。经 `network/transport.go` 的 `Authenticate` 核对实际身份，`chat/pairing.go` 的 `activate` 在客户端锁内复核许可并安装唯一会话。连接表与当前查看对象分开。关闭时停止发现和监听，关闭连接，等待会话退出再关库。
-- `chat/mail.go` 的 `mailLoop` 用 `network.Round` 交换队头。只有接收事务成功后才回复 Delivered。`applyAck` 只对当前身份及匹配 ID 推进队列。断线可重试，Read 不回退。`MarkRead` 只由明确命令触发，持久化待发已读。回执代表已认证设备的声明，无法证明人眼看过。老客户端不产生新回执。
-- `chat/contacts.go` 的 `Forget` 撤销自动连接，作废待发队列并关闭会话。按 ID 隔离历史，不会把旧消息改投给同名新密钥。旧私聊设备密钥和好友配置沿用原权限策略，历史口令只保护历史库。无法抵御已控制本机、回滚完整目录、对端自行复制等情况。
+- `chat/mail.go` 的 `mailLoop` 用 `network.Round` 交换队头。只有接收事务成功后才回复 Delivered。`applyAck` 只对当前身份及匹配 ID 推进队列。断线可重试，Read 不回退。可见行或显式命令触发已读，回执进入持久队列。回执代表已认证设备的声明，无法证明人眼看过。老客户端不产生新回执。
+- `chat/contacts.go` 的 `Forget` 撤销自动连接，作废待发队列并关闭会话。按 ID 隔离历史，不会把旧消息改投给同名新密钥。私聊历史口令同时保护设备私钥，好友配置保留明文。迁移与备份见[本地安全与维护](security.md)。无法抵御已控制本机、回滚完整目录、对端自行复制等情况。
 
 ## 群消息
 
@@ -59,8 +59,8 @@ CHATCLI_BENCH_BINARY="$(realpath ../chatcli)" go test -count=1 -v -run TestHisto
 
 执行 `python3 docs/offline_smoke.py ../chatcli` 复测首页、离线发送和重启。运行 `go test -race ./internal/chat -run TestContactsOfflineRestart` 验证双端从回环监听切换至回环发现、重启和补发。跨机 Wi-Fi 另测。
 
-### 可信 Wi-Fi 和可选信箱
+### 可信 Wi-Fi 和局域网代存
 
 - `internal/ui/inbox.go` 的 `privateCommand` 处理授权。看 `internal/chat/trusted.go` 的 `restoreNetwork`、`joinTrusted` 和 `internal/network/trusted.go` 的 `permitted`。网络授权只影响发现和监听。最终会话资格仍由 `pairing.go` 的 `approvedLocked` 决定。
-- `internal/chat/office.go` 的 `negotiate` 只从已认证的私聊流接收公钥和同意状态。office 锁保护订阅替换和取消；dispatch 取快照后释放锁才做网络请求。锁定时先取消请求，再等工作协程退出，最后关闭历史库。
-- `internal/chat/hosted.go` 的 `syncMailbox` 从本机待发队列挑选合格项，`exchange.send` 核对签名后才调用 `hostedStatus`。收件走 `receiveLetter` → `persist` 或 `internal/transfer/mailbox.go` 的 `MailOffer`、`MailReceive`。后者复用邀请确认、摘要校验和加密归档。`internal/mailbox/service.go` 的 `execute` 只处理已校验请求和密文事务。
+- `internal/chat/office.go` 的 `negotiate` 从认证直连协商代存设备与收件公钥。订阅取消由 office 锁保护，dispatch 拿快照后释放锁再收发。锁定时先取消请求，再等工作协程退出，最后关闭历史库。
+- `internal/chat/hosted.go` 的 `syncMailbox` 处理待发和签名回执。收件走 `receiveLetter` → `persist` 或 `internal/transfer/mailbox.go` 的 `MailOffer`、`MailReceive`。检查 `internal/mailbox/link.go` 分片限额、`spool.go` 的事务级双向授权与容量限制，以及 `crypto.go` 的签名与解密顺序。

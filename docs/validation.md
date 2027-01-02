@@ -51,23 +51,14 @@
 
 Linux 使用独立测试目录运行 `python3 docs/escape_smoke.py ../chatcli`，依赖 pexpect 和 pyte。检查连续返回、口令遮挡与取消、空草稿、私聊和群聊双端颜色、成员移除取消、换色和重启。与其它本机发现测试串行执行。`docs/menu_smoke.py` 另测核验、等待和文件预览的 Esc。`go test ./internal/chat -run 'TestMail|TestMessageColors'` 检查旧消息、离线队列和非法颜色。Windows Terminal、Console Host 键盘事件需用原生窗口复核。
 
-## 可信网络与可选信箱的隔离测试
-
-在 Linux 临时目录使用合成身份。Python 脚本需要 pyte、pexpect 和 openssl。不要同时运行多个占用相同回环发现端口的测试。
+## 可信网络与局域网代存的隔离测试
 
 ```sh
-go test ./...
-go vet ./...
-go test -race ./internal/network ./internal/mailbox
-go test -race ./internal/chat -run 'TestRememberedP2P|TestExplicitMailbox|TestHosted|TestContactsOfflineRestart'
-go test ./internal/mailbox -bench BenchmarkEnvelope -benchtime=8x -run '^$'
-go build -o ../chatcli .
-python3 docs/offline_smoke.py ../chatcli
+go test -count=1 ./internal/mailbox
+go test -count=1 ./internal/chat -run '^(TestRememberedP2P|TestLocalRelay|TestHostedExpiryKeepsLocal|TestMailboxAttachmentDecisionReplay|TestHostedReceiptBinding|TestMailboxReadBoundary)$'
 ```
 
-TestRememberedP2P 替换系统接入点匹配及组播绑定，实际解锁、读取加密权限、回环 UDP 发现、Noise 重连、补发、换网暂停和撤销。TestLostReplyRestartExpiry 在入库后断开 HTTP 响应，重启服务后用新密文重试，检查原件唯一及正文一致，并将清理时钟推进到期限。TestHostedExpiryKeepsLocal 检查本机重启仍可直发。PTY 测试让发送端退出、删除合成原件并重启信箱，随后接收方确认下载、导出 PNG 和 512 KiB 随机文件，逐字节核对。未验证真实双机 Wi-Fi、Windows 权限或长时间部署。
-
-Linux amd64 EPYC 7763 单次样本，8 次迭代均值。密封、签名、验签和解密文字约 0.82 ms，512 KiB 约 5.70 ms，8 MiB 约 71.98 ms。每次累计分配约 5.2 KB、1.07 MB、16.79 MB。不含网络、JSON 请求封装、磁盘、UI 或轮询等待，不能推算端到端吞吐和峰值内存。
+TestRememberedP2P 替换系统接入点匹配及组播绑定，使用回环 UDP、Noise 和加密私聊库。TestLocalRelay 让三台模拟设备完成授权、代存、关机、重启和错时签收。TestMailboxAttachmentDecisionReplay 验证密文损坏和解密后内容无效的不同处理，并覆盖回执失败重试。实际 Wi-Fi 上按[代存操作](mailbox.md)复测三台设备的断网、换网、撤销和后台恢复。
 
 ## 桌面后台
 
