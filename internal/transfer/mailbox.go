@@ -22,13 +22,18 @@ func (h *Hub) MailReplica(first int, id string) (Packet, []byte, error) {
 	h.mu.Lock()
 	j := h.outgoing()
 	if !h.durable() || j == nil || !j.confirmed || j.number <= first || j.clearFailed || j.offer.Size > Limit ||
-		id != "" && j.offer.ID != id || id == "" && j.hosted != 0 ||
-		time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
+		id != "" && j.offer.ID != id || id == "" && j.hosted != 0 {
 		h.mu.Unlock()
 		return Packet{}, nil, nil
 	}
-	if j.uploading || len(j.peers) > 0 {
+	// The queue age limits new uploads. Previously hosted copies have
+	// their own signed expiration and remain live until then.
+	old := time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour
+	if j.uploading || len(j.peers) > 0 || old {
 		p := j.offer
+		if old && id == "" {
+			p = Packet{}
+		}
 		h.mu.Unlock()
 		return p, nil, nil
 	}
