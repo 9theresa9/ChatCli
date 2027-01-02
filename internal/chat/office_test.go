@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,7 +24,9 @@ func TestExplicitMailbox(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(server.Close)
-	a.office.http, b.office.http = server.Client(), server.Client()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	a.office.roots, b.office.roots = roots, roots
 	args := []string{"on", server.URL}
 	if !strings.Contains(a.Mailbox(args), "verified") {
 		t.Fatal("stranger")

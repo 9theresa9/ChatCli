@@ -41,7 +41,7 @@ func (m *model) actions() []actionItem {
 		if m.easy == nil {
 			base = advancedActions
 		}
-		return m.withCustom(append([]actionItem{{"/lock", "Lock private chats"}, {"/chats", "List or select with N"}, {"/mailbox", "Opt in with a verified contact"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...))
+		return m.withCustom(append([]actionItem{{"/lock", "Lock private chats"}, {"/chats", "List or select with N"}, {"/mailbox", "id | on https://host [sha256/PIN] | off"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...))
 	}
 	if m.easy == nil {
 		return m.withCustom(advancedActions)

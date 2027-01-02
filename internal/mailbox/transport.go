@@ -48,7 +48,7 @@ func Endpoint(origin string) bool {
 	}
 	host := u.Hostname()
 	if ip, err := netip.ParseAddr(host); err == nil {
-		return ip.Zone() == "" && ip.Is6() == strings.HasPrefix(u.Host, "[") && !ip.IsUnspecified() && !ip.IsMulticast()
+		return ip.Zone() == "" && ip.Is6() == strings.HasPrefix(u.Host, "[") && !ip.Unmap().IsUnspecified() && !ip.Unmap().IsMulticast()
 	}
 	if strings.ContainsAny(u.Host, "[]") || strings.Trim(host, "0123456789.") == "" {
 		return false
@@ -80,29 +80,28 @@ func ValidPin(pin string) bool {
 	return err == nil && len(digest) == sha256.Size
 }
 
-func NewTransport() *http.Client {
+// NewTransport uses a fresh connection pool. A nonempty pin adds a check
+// after normal chain, expiry and hostname verification.
+func NewTransport(roots *x509.CertPool, pin string) *http.Client {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}
+	if pin != "" {
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || SPKIPin(cs.PeerCertificates[0]) != pin {
+				return ErrPin
+			}
+			return nil
+		}
+	}
 	t := &http.Transport{
-		DialContext:         (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS13},
-		TLSHandshakeTimeout: 8 * time.Second, ResponseHeaderTimeout: 20 * time.Second,
-		MaxResponseHeaderBytes: 8192, DisableCompression: true, IdleConnTimeout: 20 * time.Second,
+		DialContext:            (&net.Dialer{Timeout: 8 * time.Second}).DialContext,
+		TLSClientConfig:        cfg,
+		TLSHandshakeTimeout:    8 * time.Second,
+		ResponseHeaderTimeout:  20 * time.Second,
+		MaxResponseHeaderBytes: 8192,
+		DisableCompression:     true,
+		IdleConnTimeout:        20 * time.Second,
 	}
 	return &http.Client{Transport: t, Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-}
-
-// PinnedTransport uses an independent connection pool per subscription.
-// A pin adds a check after normal chain, expiry and hostname verification.
-func PinnedTransport(pin string, roots *x509.CertPool) *http.Client {
-	c := NewTransport()
-	cfg := c.Transport.(*http.Transport).TLSClientConfig
-	cfg.RootCAs = roots
-	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 || SPKIPin(cs.PeerCertificates[0]) != pin {
-			return ErrPin
-		}
-		return nil
-	}
-	return c
 }
 
 // Never return URLs, certificate details or remote-controlled error bodies.

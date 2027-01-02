@@ -55,7 +55,7 @@ func TestPinnedMailboxTLS(t *testing.T) {
 		{SPKIPin(&x509.Certificate{}), roots, ErrPin},
 		{pin, roots, HTTPError(307)},
 	} {
-		c := PinnedTransport(tc.pin, tc.roots)
+		c := NewTransport(tc.roots, tc.pin)
 		a.HTTP = c
 		_, err := a.Do(t.Context(), "list", Item{})
 		c.CloseIdleConnections()

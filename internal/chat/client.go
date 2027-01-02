@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"sync"
@@ -19,6 +20,7 @@ import (
 )
 
 type Config struct {
+	MailboxRoots       *x509.CertPool // nil uses system trust roots
 	Extensions         *extension.Registry
 	Name               string
 	Pass               []byte
@@ -107,7 +109,7 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	}
 	n.ctx, n.cancel = context.WithCancel(context.Background())
 	if n.vault != nil {
-		if e := n.initOffice(key); e != nil {
+		if e := n.initOffice(key, cfg.MailboxRoots); e != nil {
 			n.Close()
 			return nil, e
 		}
