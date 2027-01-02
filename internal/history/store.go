@@ -27,6 +27,7 @@ type Store struct {
 	// Protect index state across commits, and key users outside transactions.
 	mu    sync.RWMutex
 	db    *bolt.DB
+	file  *os.File // owned and closed by bbolt
 	key   []byte
 	count uint64
 	dir   directory
@@ -110,16 +111,51 @@ func Create(path string, pass, meta []byte) (*Store, error) {
 	clear(data)
 	return s, e
 }
-func Unlock(path string, pass []byte, visit func([]byte) error) (*Store, []byte, error) {
+
+func sameFile(file *os.File, current os.FileInfo) bool {
+	opened, err := file.Stat()
+	return err == nil && current.Mode().IsRegular() && os.SameFile(opened, current)
+}
+
+// openArchive verifies the locked file itself after any wait for the lock.
+// Compaction can replace the inode while another client or backup is queued.
+// bbolt owns the returned descriptor and closes it with the database.
+func openArchive(path string, readOnly bool) (*bolt.DB, *os.File, error) {
 	st, e := os.Lstat(path)
 	if e != nil || !st.Mode().IsRegular() || st.Size() == 0 {
 		return nil, nil, ErrLocked
 	}
-	db, e := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
+	var file *os.File
+	db, e := bolt.Open(path, 0600, &bolt.Options{
+		Timeout:  time.Second,
+		ReadOnly: readOnly,
+		OpenFile: func(name string, flags int, mode os.FileMode) (*os.File, error) {
+			var err error
+			file, err = os.OpenFile(name, flags&^os.O_CREATE, mode)
+			if err == nil && !sameFile(file, st) {
+				file.Close()
+				return nil, ErrLocked
+			}
+			return file, err
+		},
+	})
 	if e != nil {
 		return nil, nil, errors.New("Cannot open history. Check the file and close other sessions.")
 	}
-	s := &Store{db: db}
+	current, e := os.Lstat(path)
+	if e != nil || !os.SameFile(st, current) || !sameFile(file, current) {
+		db.Close()
+		return nil, nil, ErrLocked
+	}
+	return db, file, nil
+}
+
+func Unlock(path string, pass []byte, visit func([]byte) error) (*Store, []byte, error) {
+	db, file, e := openArchive(path, false)
+	if e != nil {
+		return nil, nil, e
+	}
+	s := &Store{db: db, file: file}
 	var meta []byte
 	e = db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(bucket))

@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	bolt "go.etcd.io/bbolt"
@@ -63,9 +62,13 @@ func Backup(dir, dest string, pass []byte) error {
 		if err != nil || !st.Mode().IsRegular() {
 			return errBackup
 		}
-		db, err := bolt.Open(filepath.Join(dir, name), 0600, &bolt.Options{ReadOnly: true, Timeout: time.Second})
+		db, file, err := openArchive(filepath.Join(dir, name), true)
 		if err != nil {
 			return errors.New("Cannot lock archive. Stop ChatCli and close standalone sessions.")
+		}
+		if !sameFile(file, st) {
+			db.Close()
+			return errBackup
 		}
 		locks[name] = db
 		return nil
