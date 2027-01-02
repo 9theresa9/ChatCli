@@ -49,16 +49,16 @@ func TestAssistantConfirmation(t *testing.T) {
 	t.Setenv("CHATCLI_AI_API_KEY", "secret")
 	h := new(assistantHistory)
 	for _, line := range []string{"/ai", "/ai summary", "/ai todos yes", "/ai summary confirm", "/ai summary confirm openai", "/ai summary confirm compatible", "/ai todos confirm compatible example.org", "/ai todos confirm compatible example.org:8443 extra", "/ai unknown confirm compatible example.org:8443"} {
-		run, got := prepareAI(line, "chat", h)
+		run, got := new(console).prepareAI(line, "chat", h)
 		if run != nil || !strings.Contains(got, "/ai summary confirm compatible example.org:8443") || strings.Contains(got, "secret") || h.reads != 0 {
 			t.Fatal(line, got)
 		}
 	}
 	line := "/ai todos confirm compatible example.org:8443"
-	if run, _ := prepareAI(line, "", h); run != nil || h.reads != 0 {
+	if run, _ := new(console).prepareAI(line, "", h); run != nil || h.reads != 0 {
 		t.Fatal("missing scope")
 	}
-	run, _ := prepareAI(line, "chat", h)
+	run, _ := new(console).prepareAI(line, "chat", h)
 	if run == nil || h.reads != 1 {
 		t.Fatal("confirmed snapshot")
 	}
@@ -68,7 +68,7 @@ func TestAssistantConfirmation(t *testing.T) {
 		t.Fatal("cancelled inference")
 	}
 	t.Setenv("CHATCLI_AI_PROVIDER", "off")
-	if run, _ := prepareAI(line, "chat", h); run != nil || h.reads != 1 {
+	if run, _ := new(console).prepareAI(line, "chat", h); run != nil || h.reads != 1 {
 		t.Fatal("disabled")
 	}
 }

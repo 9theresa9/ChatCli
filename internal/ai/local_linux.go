@@ -34,7 +34,7 @@ func localBackend(name string) (Backend, error) {
 	if exe == "" || !token(exe, 512) {
 		return Backend{}, errors.New("Install a trusted Linux " + tool + " executable.")
 	}
-	return Backend{Name: name, Target: exe, Provider: process{exe, model}}, nil
+	return Backend{Name: name, Target: exe, Provider: process{exe, model}, route: model}, nil
 }
 
 // Keep the prompt on stdin. Only the opt-in adapter may use the user's

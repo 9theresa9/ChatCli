@@ -147,9 +147,11 @@ Use `/paste` to preview a clipboard image or `chatcli send ID_OR_ALIAS PATH` in 
 
 AI is off by default. Type `/ai` inside a private chat or room to check the configured destination and confirmation commands. No account or AI service is needed for messaging. `/bot stats` counts session events locally.
 
-Set `CHATCLI_AI_PROVIDER` and `CHATCLI_AI_MODEL` before starting ChatCli. For example, choose `deepseek` with `DEEPSEEK_API_KEY` or `openai` with `OPENAI_API_KEY`. Use `/ai summary confirm deepseek` for a summary or `/ai todos confirm openai` for action items when that provider is selected. Restart an existing background process after changing settings.
+Set `CHATCLI_AI_PROVIDER` and `CHATCLI_AI_MODEL` before starting ChatCli. For example, choose `deepseek` with `DEEPSEEK_API_KEY` or `openai` with `OPENAI_API_KEY`. Use `/ai config use PROVIDER MODEL` to save a choice inside the unlocked vault. Credentials stay in the environment. Restart an existing background process after changing settings.
 
-**Each confirmation shares up to 20 recent messages (8 KiB) in plaintext with the selected provider.** Cloud requests leave your Wi-Fi and may incur charges. Only the offline Linux llama.cpp runner accepts the original `/ai summary confirm`. See [provider setup and privacy](docs/assistant.md) for Ollama, Qwen, compatible HTTPS services, CLI adapters and cancellation.
+Preview locally with `/ai preview summary last:10`, `/ai ask #4-8 What changed?`, `/ai reply #7`, or `/ai polish TEXT`. Other tasks include todos, unread, meeting, translate, explain, review and find. Review the target and masked text with `/ai page N`, then use the displayed confirmation within two minutes or `/ai cancel`. Masking can miss private details. Legacy `/ai summary confirm deepseek` and similar shortcuts skip preview.
+
+**Confirmation can share up to 20 messages (8 KiB) in plaintext with the selected provider.** Cloud requests leave your Wi-Fi and may incur charges. Only the offline Linux llama.cpp runner accepts the original `/ai summary confirm`. See [provider setup and privacy](docs/assistant.md) for Ollama, Qwen, compatible HTTPS services, CLI adapters and cancellation.
 
 ## Privacy and backups
 

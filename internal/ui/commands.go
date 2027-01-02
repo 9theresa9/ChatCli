@@ -17,6 +17,7 @@ import (
 type console struct {
 	nextSearch  *chat.Search
 	pendingCode *codeDraft
+	pendingAI   *assistantDraft
 	idle        *idleLock
 	alerts      *alerts
 	extensions  *extension.Registry
@@ -81,6 +82,10 @@ func (u *console) command(line string) string {
 	}
 	if !textsafe.Printable(line, network.MaxText) {
 		return "Invalid text (1..4096 UTF-8 bytes, printable only)"
+	}
+	switch args[0] {
+	case "/connect", "/disconnect", "/forget", "/chat", "/chats", "/contacts", "/lock", "/home", "/exit":
+		u.pendingAI = nil
 	}
 	if result, ok := u.custom(line); ok {
 		return result
