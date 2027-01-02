@@ -3,6 +3,7 @@ package identity
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -110,5 +111,16 @@ func TestSaveFailureKeepsSnapshot(t *testing.T) {
 	p.Color = 2
 	if b.Save(p) || b.Snapshot().Color != 1 {
 		t.Fatal("published profile after failed rename")
+	}
+}
+
+func TestProfileSizeLimit(t *testing.T) {
+	dir := t.TempDir()
+	raw := append([]byte(`{"Color":1,"Friends":{}}`), []byte(strings.Repeat(" ", 65536))...)
+	if err := os.WriteFile(filepath.Join(dir, "profile.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, newDevice(t).Self); err == nil {
+		t.Fatal("read oversized profile")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -36,15 +37,31 @@ func Open(dir string, id peer.ID) (*Book, error) {
 	}
 	b := &Book{path: filepath.Join(dir, "profile.json"), Self: id, profile: Profile{Color: 1, Friends: map[string]Contact{}}}
 	st, err := os.Lstat(b.path)
-	if err == nil && (!st.Mode().IsRegular() || st.Size() > 65536) {
-		return nil, errors.New("invalid profile")
-	}
-	raw, err := os.ReadFile(b.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return b, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	const limit = 65536
+	if !st.Mode().IsRegular() || st.Size() > limit {
+		return nil, errors.New("invalid profile")
+	}
+	f, err := os.Open(b.path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(st, opened) {
+		return nil, errors.New("profile changed while opening")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > limit {
+		return nil, errors.New("invalid profile")
 	}
 	if json.Unmarshal(raw, &b.profile) != nil || b.profile.Color < 1 || b.profile.Color > 10 || b.profile.Friends == nil || len(b.profile.Friends) > 10 {
 		return nil, errors.New("bad profile")
