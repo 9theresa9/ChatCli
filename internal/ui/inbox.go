@@ -39,9 +39,12 @@ func (u *console) privateCommand(line string) (string, bool) {
 	if u.Client == nil || !u.Persistent() {
 		return "", false
 	}
+	if text, ok := u.privateTools(line); ok {
+		return text, true
+	}
 	switch f[0] {
-	case "/mailbox":
-		return u.Mailbox(f[1:]), true
+	case "/relay":
+		return u.Relay(f[1:]), true
 	case "/remember":
 		if len(f) == 1 {
 			return u.RememberWiFi(true), true
@@ -65,7 +68,7 @@ func (u *console) privateCommand(line string) (string, bool) {
 				if p.Invitation {
 					state += " + file"
 				}
-				rows = append(rows, fmt.Sprintf("%d  %s #%s  %s  %d unread", i+1, p.Name, suffix(p.ID), state, p.Unread))
+				rows = append(rows, fmt.Sprintf("%d  %s #%s  %s  %d unread  %s", i+1, contactName(p), suffix(p.ID), state, p.Unread, p.Preview))
 			}
 			return strings.Join(rows, "\n"), true
 		}
@@ -107,17 +110,14 @@ func (u *console) privateCommand(line string) (string, bool) {
 	}
 	return "", false
 }
+func earlierHint(n int) string { return fmt.Sprintf("Earlier: /earlier %d", n-1) }
 func directLines(rows []chat.DirectRow, plain bool) string {
 	var lines []string
 	for _, r := range rows {
-		side := "Peer"
-		if r.Sent {
-			side = "Me"
-		}
-		lines = append(lines, messageLine(plain, int(r.Color), r.Number, r.At, side+" "+named(r.Name, r.Text), r.State))
+		lines = append(lines, directLine(r, plain))
 	}
 	if len(rows) > 0 && rows[0].Number > 1 {
-		lines = append(lines, fmt.Sprintf("Earlier: /earlier %d", rows[0].Number-1))
+		lines = append(lines, earlierHint(rows[0].Number))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -133,7 +133,15 @@ func (m *model) refreshInbox() {
 	if m.contactPage == contactList && m.easy != nil {
 		m.updateContacts()
 	}
+	id := m.Focus()
 	rows, e := m.History(0, 50)
+	if m.Focus() != id {
+		m.shown = nil
+		m.shownPeer = ""
+		m.transcript = ""
+		return
+	}
+	m.shown, m.shownPeer = rows, id
 	m.nextExpiry = 0
 	for _, r := range rows {
 		if r.State == "Queued" && (m.nextExpiry == 0 || r.QueuedUntil < m.nextExpiry) {
@@ -147,6 +155,8 @@ func (m *model) refreshInbox() {
 }
 
 func (m *model) showContacts() {
+	m.stopAI()
+	m.pendingCode = nil
 	m.SelectPeer("")
 	m.contactPage = contactList
 	m.history = nil
@@ -205,10 +215,14 @@ func (m *model) inboxCommand(line string) bool {
 		m.overlay = result
 		return true
 	}
+	if contact {
+		m.pendingCode = nil
+		m.stopAI()
+	}
 	if contact && m.Focus() != "" {
 		m.contactPage = contactThread
 	}
-	if cmd == "/history" || cmd == "/earlier" || cmd == "/tail" {
+	if cmd == "/unread" || cmd == "/mirror" || cmd == "/stars" || cmd == "/thread" || cmd == "/history" || cmd == "/earlier" || cmd == "/tail" {
 		m.overlay = result
 		return true
 	}

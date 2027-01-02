@@ -3,8 +3,10 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/9theresa9/ChatCli/internal/chat"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -115,6 +117,16 @@ func (m *model) adapterKey(k tea.KeyPressMsg) {
 	}
 }
 
+func contactName(p chat.Conversation) string {
+	name := p.Name
+	if p.Muted {
+		name = "[mute] " + name
+	}
+	if p.Pinned {
+		name = "[pin] " + name
+	}
+	return name
+}
 func (m *model) contactsView() tea.View {
 	title, action := "Saved contacts  |  Wi-Fi off", "Enable Wi-Fi / pair device"
 	if m.WiFiPaused() {
@@ -144,7 +156,10 @@ func (m *model) contactsView() tea.View {
 				state += " file"
 			}
 			detail := " #" + suffix(p.ID) + "  " + state
-			label = ansi.Truncate(p.Name, max(3, width-2-len(detail)), "...") + detail
+			if p.Updated > 0 {
+				detail += "  " + time.UnixMilli(p.Updated).Format("01-02 15:04")
+			}
+			label = ansi.Truncate(contactName(p), max(3, width-2-len(detail)), "...") + detail + "  " + p.Preview
 		}
 		if i == m.contactIndex {
 			label = paint(m.plain, sky, "> "+label)

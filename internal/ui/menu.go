@@ -13,6 +13,7 @@ import (
 const adapterWarning = "Some adapters could not be listed. Check network settings."
 
 type launch struct {
+	idle                 *idleLock
 	alerts               *alerts
 	extensions           *extension.Registry
 	owner                *Session
@@ -183,6 +184,10 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	l.prompt = true
 	l.notice = ""
 	l.help = false
+	if result, ok := l.idle.command(name); ok {
+		l.notice = result
+		return l, nil
+	}
 	if result, ok := l.alerts.command(name); ok {
 		l.notice = result
 		return l, nil
@@ -206,13 +211,15 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 	}
 	switch name {
 	case "/rooms":
-		l.notice = roomList(l.dir)
+		l.notice = roomList(l.dir, l.owner, nil)
 	case "/chats", "/contacts":
 		l.choice = 5
 	case "/lock":
-		var err error
+		err := l.owner.closeRooms()
 		if l.background != nil {
-			err = l.background.Shutdown()
+			if e := l.background.Shutdown(); e != nil {
+				err = e
+			}
 		}
 		l.finishLock(err)
 	case "/name":
@@ -261,7 +268,8 @@ func (l *launch) finishLock(err error) {
 // Keep the terminal reader alive across home/room transitions. The launcher
 // owns the child lifetime, including exits triggered by the terminal.
 type launcher struct {
-	resume *chat.Client
+	alarm, expired bool
+	resume         *chat.Client
 	*launch
 	child    *roomUI
 	password *privatePrompt
@@ -276,6 +284,9 @@ func (a *launcher) closeRoom() error {
 	return u.close()
 }
 func (a *launcher) View() tea.View {
+	if a.expired {
+		return screen("Locked after inactivity.", false)
+	}
 	if a.password != nil {
 		return a.password.view(a.launch)
 	}
@@ -288,6 +299,19 @@ func (a *launcher) View() tea.View {
 	return a.launch.View()
 }
 func (a *launcher) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if a.expired || a.idle.event(msg) {
+		a.expired = true
+		a.choice = 0
+		return a, tea.Quit
+	}
+	if _, ok := msg.(idleTick); ok {
+		a.alarm = false
+		return a, a.watchIdle(nil)
+	}
+	m, cmd := a.update(msg)
+	return m, a.watchIdle(cmd)
+}
+func (a *launcher) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if a.password != nil {
 		return a, a.passwordKey(msg)
 	}

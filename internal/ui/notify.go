@@ -71,7 +71,7 @@ func (a *alerts) command(line string) (string, bool) {
 // The registry isolates failures and enforces the deadline. Reserve the
 // cooldown before invoking the OS, including on failed attempts.
 func (a *alerts) receive(ctx context.Context, m extension.Message) error {
-	if m.Outgoing || ctx.Err() != nil {
+	if m.Muted || m.Outgoing || ctx.Err() != nil {
 		return nil
 	}
 	a.mu.Lock()

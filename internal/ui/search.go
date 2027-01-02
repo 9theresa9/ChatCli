@@ -121,14 +121,25 @@ func (u *roomUI) searchKey(k tea.KeyPressMsg) {
 			p.skipped++
 		} else {
 			pass := []byte(string(m.input))
-			r, err := chat.OpenRoomSlot(u.dir, p.remaining[0], pass, false, 0)
+			r := u.parked(p.remaining[0])
+			temporary := r == nil
+			var err error
+			if temporary {
+				r, err = chat.OpenRoomSlot(u.dir, p.remaining[0], pass, false, 0)
+			} else if !r.Resume(pass) {
+				err = chat.ErrHistoryLocked
+			}
 			clear(pass)
 			if err != nil {
 				u.note = "Cannot unlock. Retry or press Enter to skip."
 				return
 			}
 			err = r.Search(p.query, p.remaining[0])
-			if closeErr := r.Close(); err != nil || closeErr != nil {
+			var closeErr error
+			if temporary {
+				closeErr = r.Close()
+			}
+			if err != nil || closeErr != nil {
 				u.note = "Cannot search or close room. Check storage."
 				u.searching = nil
 				u.page = talking

@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"github.com/9theresa9/ChatCli/internal/extension"
 	"os"
 	"path/filepath"
 
@@ -33,12 +34,22 @@ func start() error {
 	foreground := flag.Bool("foreground", false, "run without background process")
 	flag.Parse()
 	o := ui.Options{Dir: *dir, LAN: *lan, Port: *port, Plain: *plain, Color: *color, Still: *still, Line: *line, Advanced: *advanced}
+	o.Extensions = &extension.Registry{}
+	if err := ui.RegisterBot(o.Extensions); err != nil {
+		return err
+	}
 	legacy := *foreground || *line || *advanced || *lan != "" || *port != 0
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "dir" {
 			legacy = true
 		}
 	})
+	if handled, err := ui.Maintenance(*dir, flag.Args()); handled {
+		return err
+	}
+	if flag.Arg(0) == "send" {
+		return ui.QueueFile(o.Dir, flag.Args()[1:])
+	}
 	if legacy && flag.NArg() == 0 {
 		return ui.Run(o)
 	}
