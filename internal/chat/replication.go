@@ -152,23 +152,30 @@ func (x exchange) syncCopies(online bool) error {
 	}
 	var issue error
 	work := 0
-	for _, r := range x.Copies {
-		if work == 8 || x.ctx.Err() != nil {
-			break
-		}
-		if r.Expiry <= time.Now().Unix() {
-			continue
-		}
-		here := r.Copies&x.slot != 0
-		if r.Done && !here || !r.Done && here {
-			continue
-		}
-		if !r.Done && (r.Kind == "text" || r.Kind == "file") && (!x.Ready || online) {
-			continue
-		}
-		work++
-		if err := x.syncCopy(r); err != nil {
-			issue = err
+	// Withdraw first. A full helper cannot accept uploads until some
+	// delivered copies have been removed, even if they were queued last.
+	for _, cleanup := range []bool{true, false} {
+		for _, r := range x.Copies {
+			if r.Done != cleanup {
+				continue
+			}
+			if work == 8 || x.ctx.Err() != nil {
+				break
+			}
+			if r.Expiry <= time.Now().Unix() {
+				continue
+			}
+			here := r.Copies&x.slot != 0
+			if r.Done && !here || !r.Done && here {
+				continue
+			}
+			if !r.Done && (r.Kind == "text" || r.Kind == "file") && (!x.Ready || online) {
+				continue
+			}
+			work++
+			if err := x.syncCopy(r); err != nil {
+				issue = err
+			}
 		}
 	}
 	return issue
