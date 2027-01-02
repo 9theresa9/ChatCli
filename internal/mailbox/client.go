@@ -73,6 +73,9 @@ func (c Remote) Do(ctx context.Context, op string, item Item) ([]Item, error) {
 	if e != nil {
 		return nil, transportError(ctx, e)
 	}
+	if res == nil || res.Body == nil {
+		return nil, ErrInvalid
+	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		return nil, HTTPError(res.StatusCode)

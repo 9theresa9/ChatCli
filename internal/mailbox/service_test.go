@@ -62,7 +62,7 @@ func TestRelay(t *testing.T) {
 		}
 	}
 	untrusted := a
-	untrusted.HTTP = NewTransport()
+	untrusted.HTTP = NewTransport(nil, "")
 	if _, e := untrusted.Do(ctx, "list", Item{}); e == nil {
 		t.Fatal("untrusted server")
 	}

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,7 +31,9 @@ type exchange struct {
 
 func (x exchange) send(l letter, data []byte) (int64, error) {
 	tag := l.tag(x.Keys.Remote)
-	i, e := x.Keys.Seal(x.remote.Sign, x.remote.Self, x.remote.Peer, tag, encoded(l), data)
+	plain := encoded(l)
+	defer clear(plain)
+	i, e := x.Keys.Seal(x.remote.Sign, x.remote.Self, x.remote.Peer, tag, plain, data)
 	if e != nil {
 		return 0, e
 	}
@@ -43,7 +46,13 @@ func (x exchange) send(l letter, data []byte) (int64, error) {
 	}
 	return items[0].Expiry, nil
 }
-func (n *Client) syncMailbox(id string, s *subscription) error {
+
+// Give slow relays a finite share of the serial poller, including all
+// receipt uploads and drops. Only the local copy has a round deadline.
+func (n *Client) syncMailbox(id string, s subscription) error {
+	ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
+	defer cancel()
+	s.ctx = ctx
 	n.mu.Lock()
 	files := n.boxes[id]
 	online := n.sessions[id] != nil
@@ -51,7 +60,7 @@ func (n *Client) syncMailbox(id string, s *subscription) error {
 	if files == nil {
 		return denied
 	}
-	x := exchange{s, mailbox.Remote{Origin: s.Origin, Self: n.Self(), Peer: id, Sign: n.office.key, HTTP: n.office.http}, files}
+	x := exchange{&s, mailbox.Remote{Origin: s.Origin, Self: n.Self(), Peer: id, Sign: n.office.key, HTTP: s.http}, files}
 	incoming, e := x.remote.Do(s.ctx, "list", mailbox.Item{})
 	if e != nil {
 		return e
@@ -142,7 +151,11 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 			return e
 		}
 		if fresh {
-			n.emit(Event{Kind: Notice, Text: "Mailbox message saved. Open /chats."})
+			// A full or detached terminal must not stall signed receipts.
+			select {
+			case n.events <- Event{Kind: Notice, Text: "Mailbox message saved. Open /chats."}:
+			default:
+			}
 		}
 		reply = "delivered"
 	case "read", "delivered":

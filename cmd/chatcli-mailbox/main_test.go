@@ -166,7 +166,7 @@ func TestServeTLSShutdown(t *testing.T) {
 			go func() { done <- serve(ctx, ln, srv, grace) }()
 			roots := x509.NewCertPool()
 			roots.AddCert(cert.Leaf)
-			client := mailbox.PinnedTransport(mailbox.SPKIPin(cert.Leaf), roots)
+			client := mailbox.NewTransport(roots, mailbox.SPKIPin(cert.Leaf))
 			client.Timeout = 3 * time.Second
 			defer client.CloseIdleConnections()
 			origin := "https://" + ln.Addr().String()

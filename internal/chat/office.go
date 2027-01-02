@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"sync"
@@ -19,27 +20,30 @@ type announcement struct {
 	Origin, Public, Accepted [32]byte
 }
 type consent struct {
+	Pin          string `json:",omitempty"`
 	Origin       string
 	Keys         mailbox.Keys
 	First, Files int
 	Ready        bool
 }
 type subscription struct {
+	http *http.Client
 	consent
 	ctx    context.Context
 	cancel context.CancelFunc
 	status string
+	failed bool
 }
 type office struct {
-	ctx  context.Context
-	mu   sync.Mutex
-	key  crypto.PrivKey
-	http *http.Client
-	subs map[string]*subscription
+	ctx   context.Context
+	mu    sync.Mutex
+	key   crypto.PrivKey
+	roots *x509.CertPool
+	subs  map[string]*subscription
 }
 
-func (n *Client) initOffice(key crypto.PrivKey) error {
-	o := &office{ctx: n.ctx, key: key, http: mailbox.NewTransport(), subs: make(map[string]*subscription)}
+func (n *Client) initOffice(key crypto.PrivKey, roots *x509.CertPool) error {
+	o := &office{ctx: n.ctx, key: key, roots: roots, subs: make(map[string]*subscription)}
 	n.office = o
 	for id := range n.known {
 		var c consent
@@ -47,8 +51,13 @@ func (n *Client) initOffice(key crypto.PrivKey) error {
 			return err
 		}
 		if c.Origin != "" {
-			if !mailbox.Endpoint(c.Origin) || c.Keys.Public == [32]byte{} || c.Keys.Secret == [32]byte{} {
+			if c.Keys.Public == [32]byte{} || c.Keys.Secret == [32]byte{} {
 				return history.ErrLocked
+			}
+			// A legacy origin rejected by stricter URL checks must not
+			// block access to local history or fall back to unpinned TLS.
+			if !mailbox.Endpoint(c.Origin) || c.Pin != "" && !mailbox.ValidPin(c.Pin) {
+				continue
 			}
 			o.replace(id, c)
 		}
@@ -60,15 +69,16 @@ func (n *Client) initOffice(key crypto.PrivKey) error {
 func (o *office) replace(id string, c consent) {
 	if old := o.subs[id]; old != nil {
 		old.cancel()
+		old.http.CloseIdleConnections()
 		delete(o.subs, id)
 	}
 	if c.Origin != "" {
 		ctx, cancel := context.WithCancel(o.ctx)
 		state := "Waiting for both devices to enable the same mailbox."
 		if c.Ready {
-			state = "Mailbox enabled"
+			state = "Keys confirmed. Checking mailbox."
 		}
-		o.subs[id] = &subscription{c, ctx, cancel, state}
+		o.subs[id] = &subscription{consent: c, ctx: ctx, cancel: cancel, status: state, http: mailbox.NewTransport(o.roots, c.Pin)}
 	}
 }
 func (o *office) stop() {
@@ -80,9 +90,14 @@ func (o *office) stop() {
 	for id := range o.subs {
 		o.replace(id, consent{})
 	}
-	o.http.CloseIdleConnections()
 }
+
+const MailboxHelp = "/mailbox on https://host[:port] [sha256/PIN] | /mailbox id | /mailbox off"
+
 func (n *Client) Mailbox(args []string) string {
+	if len(args) == 1 && args[0] == "id" && n.office != nil {
+		return "Your device ID: " + n.Self()
+	}
 	id := n.Focus()
 	if id == "" || n.office == nil {
 		return "Select a verified private contact first."
@@ -98,14 +113,24 @@ func (n *Client) Mailbox(args []string) string {
 	s := o.subs[id]
 	if len(args) == 0 {
 		if s == nil {
-			return "Mailbox off. Both devices: /mailbox on https://host while connected."
+			return "Mailbox off. Both devices must opt in while connected. " + MailboxHelp
 		}
-		return s.status + "  /mailbox off"
+		trust := "system TLS"
+		if s.Pin != "" {
+			trust = "TLS + " + s.Pin
+		}
+		return s.status + "  " + s.Origin + "  " + trust + "  /mailbox off"
 	}
 	var c consent
 	switch {
 	case len(args) == 1 && args[0] == "off":
-	case len(args) == 2 && args[0] == "on" && mailbox.Endpoint(args[1]):
+	case (len(args) == 2 || len(args) == 3) && args[0] == "on" && mailbox.Endpoint(args[1]):
+		if len(args) == 3 {
+			if !mailbox.ValidPin(args[2]) {
+				return "Invalid SPKI pin. Use sha256/ followed by the base64 SHA-256 digest."
+			}
+			c.Pin = args[2]
+		}
 		if s != nil {
 			return "Already configured. Use /mailbox off before changing servers."
 		}
@@ -116,9 +141,9 @@ func (n *Client) Mailbox(args []string) string {
 		if e != nil {
 			return "Cannot generate mailbox keys"
 		}
-		c = consent{Origin: args[1], Keys: keys}
+		c.Origin, c.Keys = args[1], keys
 	default:
-		return "Use /mailbox on https://host or /mailbox off"
+		return "Use " + MailboxHelp
 	}
 	if err := n.vault.Update(func(t *history.Tx) error {
 		if c.Origin == "" {
@@ -212,7 +237,7 @@ func (n *Client) dispatch() {
 			if s.ctx.Err() != nil {
 				continue
 			}
-			e := n.syncMailbox(id, s)
+			e := n.syncMailbox(id, *s)
 			o.mu.Lock()
 			if o.subs[id] == s {
 				if s.Ready {
@@ -220,8 +245,9 @@ func (n *Client) dispatch() {
 				} else {
 					s.status = "Waiting for direct confirmation."
 				}
-				if e != nil && !errors.Is(e, context.Canceled) {
-					s.status = "Mailbox sync failed. Check TLS, quota, connectivity and device permissions."
+				s.failed = e != nil && !errors.Is(e, context.Canceled)
+				if s.failed {
+					s.status = "Mailbox sync failed. " + mailboxIssue(e)
 				}
 			}
 			o.mu.Unlock()
@@ -244,8 +270,29 @@ func (n *Client) MailboxHint() string {
 	if !s.Ready {
 		return "Mailbox waiting - /mailbox"
 	}
-	if s.status != "Mailbox enabled" {
+	if s.failed {
 		return "Mailbox error - /mailbox"
 	}
 	return s.status
+}
+
+func mailboxIssue(err error) string {
+	switch {
+	case errors.Is(err, mailbox.ErrPin):
+		return "Server pin mismatch. Verify the key with the administrator."
+	case errors.Is(err, mailbox.ErrTLS):
+		return "Check the TLS certificate, hostname and device clock."
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Request timed out. Check connectivity."
+	case errors.Is(err, mailbox.HTTPError(403)):
+		return "Access denied. Check the device pair and clocks."
+	case errors.Is(err, mailbox.HTTPError(429)):
+		return "Server busy or quota exceeded. Retrying."
+	case errors.Is(err, mailbox.ErrInvalid):
+		return "Invalid or unverifiable delivery."
+	case errors.Is(err, history.ErrLocked):
+		return "Check local history and disk space."
+	default:
+		return "Check the mailbox server and connectivity."
+	}
 }
