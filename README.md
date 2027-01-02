@@ -44,7 +44,7 @@ The interactive transcript marks fully displayed incoming rows read. Hidden or p
 
 ### Offline delivery on Wi-Fi
 
-**ChatCli uses the local network only.** Select the trusted Wi-Fi adapter on the same IPv4 subnet. A subnet check cannot identify the underlying medium, so avoid VPNs and virtual adapters. No remote mailbox, account or server process is required. Without a helper, an encrypted local queue waits until both computers are online again.
+**Chat delivery uses the local network only.** Select the trusted Wi-Fi adapter on the same IPv4 subnet. A subnet check cannot identify the underlying medium, so avoid VPNs and virtual adapters. No remote mailbox, account or server process is required. Without a helper, an encrypted local queue waits until both computers are online again.
 
 For different online hours, pair and verify A, B and a third ChatCli computer H with each other. Each uses `/relay id` to display its full ID. H authorizes the pair with `/relay allow ID_A ID_B`. A and B each open their direct conversation and type `/relay via ID_H`. Wait until both report **Relay enabled** with `/relay`. Only subsequent messages qualify.
 
@@ -135,7 +135,13 @@ Files must be 1 byte to 8 MiB. Private chat can queue 16 files per contact and r
 
 Use `/paste` to preview a clipboard image or `chatcli send ID_OR_ALIAS PATH` in a terminal to queue a file with confirmation while the store is closed. Share code with `/code LANG text` or `/codefile LANG ABSOLUTE_PATH`, then `/codeconfirm` or `/codecancel` for files. Inline code, emphasis and strikethrough markers get local coloring. `/copy N` puts plaintext on the system clipboard. See [attachments and code](docs/files.md).
 
-`/bot stats` counts session events. On Linux, configure a trusted local llama-completion and GGUF model for `/ai summary confirm` or `/ai todos confirm`. Each confirmed request shares up to 20 recent messages with that local process. See [local assistant](docs/assistant.md).
+## Optional AI assistant
+
+AI is off by default. Type `/ai` inside a private chat or room to check the configured destination and confirmation commands. No account or AI service is needed for messaging. `/bot stats` counts session events locally.
+
+Set `CHATCLI_AI_PROVIDER` and `CHATCLI_AI_MODEL` before starting ChatCli. For example, choose `deepseek` with `DEEPSEEK_API_KEY` or `openai` with `OPENAI_API_KEY`. Use `/ai summary confirm deepseek` for a summary or `/ai todos confirm openai` for action items when that provider is selected. Restart an existing background process after changing settings.
+
+**Each confirmation shares up to 20 recent messages (8 KiB) in plaintext with the selected provider.** Cloud requests leave your Wi-Fi and may incur charges. Only the offline Linux llama.cpp runner accepts the original `/ai summary confirm`. See [provider setup and privacy](docs/assistant.md) for Ollama, Qwen, compatible HTTPS services, CLI adapters and cancellation.
 
 ## Privacy and backups
 

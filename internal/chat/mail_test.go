@@ -466,6 +466,10 @@ func TestSendToKeepsFocus(t *testing.T) {
 	if err := me.Send("foreground"); err != "" {
 		t.Fatal(err)
 	}
+	rowsA, err := me.EntriesFor(a.Self(), 0)
+	if err != nil || len(rowsA) != 1 || rowsA[0].Text != "background" || me.Focus() != b.Self() {
+		t.Fatal("history export followed or changed focus", err)
+	}
 	eventuallyRoom(t, func() bool {
 		x, y := a.Recent(2), b.Recent(2)
 		return len(x) == 1 && x[0].Text == "background" && len(y) == 1 && y[0].Text == "foreground"

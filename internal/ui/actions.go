@@ -11,10 +11,10 @@ import (
 	"github.com/9theresa9/ChatCli/internal/chat"
 )
 
-const actionHelp = "/edit N text · /recall N · /thread N [text] · /react N emoji · /readers N\n/star N · /unstar N · /stars [end] · /delete N|all confirm · /burn SECONDS\n/pin on|off · /mute on|off · /diag · /autolock MINUTES · /device id · /device link ID confirm\n/queue · /paste · /deletefile N|all confirm · /ai summary|todos confirm · /bot stats\n" + codeHelp
+const actionHelp = "/edit N text · /recall N · /thread N [text] · /react N emoji · /readers N\n/star N · /unstar N · /stars [end] · /delete N|all confirm · /burn SECONDS\n/pin on|off · /mute on|off · /diag · /autolock MINUTES · /device id · /device link ID confirm\n/queue · /paste · /deletefile N|all confirm · /ai (provider and confirmation) · /bot stats\n" + codeHelp
 
 var sharedActions = []actionItem{
-	{"/edit", "N new message"}, {"/recall", "N · withdraw your message"}, {"/react", "N emoji or - to remove"}, {"/thread", "N [reply] · show thread or reply"}, {"/star", "N · save locally"}, {"/unstar", "N · remove favorite"}, {"/stars", "[ending number] · local favorites"}, {"/pin", "on | off"}, {"/mute", "on | off"}, {"/delete", "N | all, then confirm · linked devices"}, {"/readers", "N · read and unread"}, {"/burn", "0..86400 seconds after reading"}, {"/device", "id | link ID confirm | unlink ID"}, {"/diag", "Local connection status"}, {"/autolock", "0..1440 idle minutes"}, {"/ai", "summary | todos, then confirm"}, {"/code", "LANG text"}, {"/codefile", "LANG absolute_path"}, {"/codeconfirm", "Send code preview"}, {"/codecancel", "Discard code preview"}, {"/copy", "N · plaintext clipboard"},
+	{"/edit", "N new message"}, {"/recall", "N · withdraw your message"}, {"/react", "N emoji or - to remove"}, {"/thread", "N [reply] · show thread or reply"}, {"/star", "N · save locally"}, {"/unstar", "N · remove favorite"}, {"/stars", "[ending number] · local favorites"}, {"/pin", "on | off"}, {"/mute", "on | off"}, {"/delete", "N | all, then confirm · linked devices"}, {"/readers", "N · read and unread"}, {"/burn", "0..86400 seconds after reading"}, {"/device", "id | link ID confirm | unlink ID"}, {"/diag", "Local connection status"}, {"/autolock", "0..1440 idle minutes"}, {"/ai", "Provider, summary or todos"}, {"/code", "LANG text"}, {"/codefile", "LANG absolute_path"}, {"/codeconfirm", "Send code preview"}, {"/codecancel", "Discard code preview"}, {"/copy", "N · plaintext clipboard"},
 }
 
 type conversation interface {
@@ -170,7 +170,11 @@ func (u *console) privateTools(line string) (string, bool) {
 		text, e := u.Copies(end, remove)
 		return result(text, e), true
 	case "/ai":
-		return assistant(context.Background(), line, func() []string { return aiRows(u.Client) })
+		run, status := prepareAI(line, u.Focus(), u.Client)
+		if run == nil {
+			return status, true
+		}
+		return run(context.Background()), true
 	}
 	id := u.Focus()
 	if text, ok := u.codeBlock(line, id, func(text string) error {
@@ -208,19 +212,6 @@ func (u *roomUI) roomTools(line string) (string, bool) {
 	}
 	return u.editor.conversationAction(u.room, line)
 }
-func aiRows(c conversation) []string {
-	rows, err := c.Entries(0)
-	if err != nil {
-		return nil
-	}
-	var text []string
-	for _, row := range rows[max(0, len(rows)-20):] {
-		if !row.Recalled {
-			text = append(text, row.Text)
-		}
-	}
-	return text
-}
 
 type aiResult struct {
 	job         context.Context
@@ -228,26 +219,39 @@ type aiResult struct {
 }
 
 func (m *model) askAI(line, scope string, c conversation) tea.Cmd {
+	if fields := strings.Fields(line); len(fields) == 2 && fields[0] == "/ai" && fields[1] == "cancel" {
+		if m.cancelAI == nil {
+			m.overlay = "No AI request running."
+			return nil
+		}
+		m.stopAI()
+		m.overlay = "AI stopped. Already shared data cannot be recalled."
+		return nil
+	}
 	if m.cancelAI != nil {
+		m.overlay = "AI busy. Use /ai cancel to stop."
 		return nil
 	}
-	args := strings.Fields(line)
-	if len(args) != 3 || args[2] != "confirm" || args[1] != "summary" && args[1] != "todos" {
-		m.overlay = aiUsage
+	if m.Client != nil && scope != m.shownPeer {
+		m.overlay = "Conversation changed. Check the chat and try again."
 		return nil
 	}
-	rows := aiRows(c)
+	run, status := prepareAI(line, scope, c)
+	if run == nil {
+		m.overlay = status
+		return nil
+	}
 	if m.Client != nil && scope != m.Focus() {
+		m.overlay = "Conversation changed. Check the chat and try again."
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.aiJob = ctx
 	m.cancelAI = cancel
-	m.overlay = "Local assistant running…"
+	m.overlay = "AI running… /ai cancel"
 	return func() tea.Msg {
 		defer cancel()
-		text, _ := assistant(ctx, line, func() []string { return rows })
-		return aiResult{ctx, scope, text}
+		return aiResult{ctx, scope, run(ctx)}
 	}
 }
 func (m *model) finishAI(v aiResult, scope string) {
