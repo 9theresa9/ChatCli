@@ -101,8 +101,7 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 }
 
 func (j *job) matchesOffer(p Packet) bool {
-	o := j.offer
-	return o.ID == p.ID && o.Name == p.Name && o.Size == p.Size && o.Digest == p.Digest
+	return sameFileOffer(j.offer, p)
 }
 
 // Hosting expired. Preserve the original invitation number and consent

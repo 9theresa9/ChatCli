@@ -11,9 +11,10 @@ import (
 	"github.com/9theresa9/ChatCli/internal/chat"
 )
 
-const actionHelp = "/edit N text · /recall N · /thread N [text] · /react N emoji · /readers N\n/star N · /unstar N · /stars [end] · /delete N|all confirm · /burn SECONDS\n/pin on|off · /mute on|off · /diag · /autolock MINUTES · /device id · /device link ID confirm\n/queue · /paste · /deletefile N|all confirm · /ai (preview, config, test) · /bot stats\n" + codeHelp + "\n/jump N · /lastread · /clear · " + selectHelp
+const actionHelp = "/edit N text · /recall N · /thread N [text] · /react N emoji · /readers N\n/star N · /unstar N · /stars [end] · /delete N|all confirm · /burn SECONDS\n/pin on|off · /mute on|off · /diag · /autolock MINUTES · /device id · /device link ID confirm\n/queue · /paste · /deletefile N|all confirm · /ai (preview, config, test) · /bot stats\n" + "/files [N] [date:YYYY-MM-DD] [type:picture|file] [peer:ID] · /fileexpiry off|DAYS confirm\n" + codeHelp + "\n/jump N · /lastread · /clear · " + selectHelp
 
 var sharedActions = []actionItem{
+	{"/bundle", "LANG ABS_PATH | ABS_PATH · preview code"}, {"/comment", "N LINE text"}, {"/codeview", "N [first line]"}, {"/snippets", "[end] · starred code"}, {"/fileexpiry", "off or DAYS confirm · local attachments"},
 	{"/jump", "Show message N"}, {"/lastread", "Show the last read position"}, {"/select", "Range or date · preview before deletion"}, {"/clear", "Review deletion options"},
 	{"/edit", "N new message"}, {"/recall", "N · withdraw your message"}, {"/react", "N emoji or - to remove"}, {"/thread", "N [reply] · show thread or reply"}, {"/star", "N · save locally"}, {"/unstar", "N · remove favorite"}, {"/stars", "[ending number] · local favorites"}, {"/pin", "on | off"}, {"/mute", "on | off"}, {"/delete", "N | all, then confirm · linked devices"}, {"/readers", "N · read and unread"}, {"/burn", "0..86400 seconds after reading"}, {"/device", "id | link ID confirm | unlink ID"}, {"/diag", "Local connection status"}, {"/autolock", "0..1440 idle minutes"}, {"/ai", "Preview tasks, config or test"}, {"/code", "LANG text"}, {"/codefile", "LANG absolute_path"}, {"/codeconfirm", "Send code preview"}, {"/codecancel", "Discard code preview"}, {"/copy", "N · plaintext clipboard"},
 }
@@ -37,6 +38,9 @@ func result(msg string, err error) string {
 	return msg
 }
 func (u *console) conversationAction(c conversation, line string) (string, bool) {
+	if text, ok := u.codeTools(c, line); ok {
+		return text, true
+	}
 	f := strings.Fields(line)
 	if len(f) == 0 {
 		return "", false

@@ -145,9 +145,15 @@ Use `/notice`, `/pinmsg`, `/joins`, `/alias`, `/poll`, `/vote` and `/results` in
 3. The recipient chooses `/accept 1` or `/decline 1` using the invitation number shown. Use `/cancel` to cancel a transfer.
 4. Browse saved items with `/files`. Preview a supported image with `/view 2`. **`/export 2` creates a plaintext copy** under `Exports`.
 
-Files must be 1 byte to 8 MiB. Private chat can queue 16 files per contact and resume interrupted direct transfers after fresh acceptance. Room `/confirm` targets online members. `/confirm all` queues for the current signed roster. Each recipient must reconnect directly to the sender and accept. Use `/queue`, `/cancel N`, `/deletefile N confirm` or `/deletefile all confirm`. File deletion affects this computer only. PNG, JPEG, and GIF files must decode successfully and fit within 8,192 pixels per side and 8 million pixels total. GIF previews show the first frame.
+By default, files must be 1 byte to 8 MiB. Private chat can queue 16 files per contact and resume interrupted direct transfers after fresh acceptance. Room `/confirm` targets online members. `/confirm all` queues for the current signed roster. Each recipient must reconnect directly to the sender and accept. Use `/queue`, `/cancel N`, `/deletefile N confirm` or `/deletefile all confirm`. File deletion affects this computer only. PNG, JPEG, and GIF files must decode successfully and fit within 8,192 pixels per side and 8 million pixels total. GIF previews show the first frame.
 
 Use `/paste` to preview a clipboard image or `chatcli send ID_OR_ALIAS PATH` in a terminal to queue a file with confirmation while the store is closed. Share code with `/code LANG text` or `/codefile LANG ABSOLUTE_PATH`, then `/codeconfirm` or `/codecancel` for files. Inline code, emphasis and strikethrough markers get local coloring. `/copy N` puts plaintext on the system clipboard. See [attachments and code](docs/files.md).
+
+For larger private documents, both peers must opt in with `/filelimit 32` or `/filelimit 64` (MiB). Pictures, rooms, batches and relays stay at 8 MiB. Preview a private batch with `/folder ABSOLUTE_DIRECTORY`. Filter `/files` by type, date or peer. Optional `/fileexpiry 30 confirm` deletes eligible local files. See [limits and encrypted resume](docs/files.md).
+
+## Code collaboration
+
+Use `/bundle LANG ABS_PATH | ABS_PATH` to preview up to four files, then `/codeconfirm` or `/codecancel`. Use `/codeview N [first_line]`, `/comment N LINE text` and `/snippets` for numbered code, thread comments and starred snippets. See [code display and safety](docs/code.md).
 
 ## Optional AI assistant
 

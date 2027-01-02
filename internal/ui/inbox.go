@@ -217,7 +217,7 @@ func (m *model) inboxCommand(line string) bool {
 		return true
 	}
 	switch cmd {
-	case "/select", "/forward", "/schedule", "/remind", "/delete", "/jump", "/lastread", "/timeline":
+	case "/bundle", "/comment", "/codeview", "/snippets", "/select", "/forward", "/schedule", "/remind", "/delete", "/jump", "/lastread", "/timeline":
 		if m.shownPeer != "" && m.shownPeer != m.Focus() {
 			m.overlay = "Conversation changed. Check the chat and try again."
 			return true
@@ -244,7 +244,7 @@ func (m *model) inboxCommand(line string) bool {
 		m.refreshInbox()
 		m.overlay = result
 		return true
-	case "/jump", "/clear", "/lastread", "/schedule", "/remind", "/forward", "/timeline", "/unread", "/mirror", "/stars", "/thread", "/history", "/earlier", "/tail":
+	case "/codeview", "/snippets", "/jump", "/clear", "/lastread", "/schedule", "/remind", "/forward", "/timeline", "/unread", "/mirror", "/stars", "/thread", "/history", "/earlier", "/tail":
 		m.overlay = result
 		return true
 	}

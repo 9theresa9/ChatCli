@@ -66,7 +66,7 @@ func (h *Hub) restore() error {
 		}
 		last := 0
 		for _, item := range append([]queuedFile{q.queuedFile}, q.Waiting...) {
-			if !validOffer(item.Offer) || item.Number <= last {
+			if !validOffer(item.Offer) && !validLarge(item.Offer) || item.Number <= last {
 				return history.ErrLocked
 			}
 			last = item.Number
@@ -92,6 +92,11 @@ func (j *job) hostedAt(now time.Time) bool { return j.hosted > now.Unix() }
 
 func (j *job) stageOffer(l *Link, s *stream, now time.Time) {
 	s.phase, s.last = phaseWaiting, now
+	if j.offer.Size > Limit {
+		s.phase = phaseLimit
+		l.control = &Packet{ID: j.offer.ID, Op: "limits"}
+		return
+	}
 	p := j.offer
 	p.Resume = l.h.durable()
 	l.control = &p

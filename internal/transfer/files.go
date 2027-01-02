@@ -34,38 +34,50 @@ func safeName(name string) bool {
 
 // ReadSource snapshots bounded bytes before preview so confirmation cannot send a replaced file.
 func ReadSource(path string) (string, []byte, error) {
+	name, src, n, err := openSource(path, Limit)
+	if err != nil {
+		return "", nil, err
+	}
+	defer src.Close()
+	data := make([]byte, n)
+	if _, err := io.ReadFull(src, data); err != nil {
+		return "", nil, errors.New("Cannot read local file.")
+	}
+	return name, data, nil
+}
+
+func openSource(path string, limit int) (string, *os.File, int, error) {
 	path = strings.TrimSpace(path)
 	if len(path) >= 2 && (path[0] == '"' || path[0] == '\'') && path[len(path)-1] == path[0] {
 		path = path[1 : len(path)-1]
 	}
-	bad := errors.New("Choose a local regular file (1 byte to 8 MiB). No links or device names.")
+	bad := fmt.Errorf("Choose a local regular file (1 byte to %d MiB). No links or device names.", limit>>20)
 	name := filepath.Base(path)
 	if !textsafe.Printable(path, 4096) || !safeName(name) || strings.HasPrefix(strings.ReplaceAll(path, "\\", "/"), "//") || strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":") {
-		return "", nil, bad
+		return "", nil, 0, bad
 	}
 	info, e := os.Lstat(path)
-	if e != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > Limit {
-		return "", nil, bad
+	if e != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > int64(limit) {
+		return "", nil, 0, bad
 	}
 	f, e := os.Open(path)
 	if e != nil {
-		return "", nil, bad
+		return "", nil, 0, bad
 	}
-	defer f.Close()
 	now, e := f.Stat()
-	if e != nil || !os.SameFile(info, now) {
-		return "", nil, bad
+	if e != nil || !os.SameFile(info, now) || now.Size() != info.Size() {
+		f.Close()
+		return "", nil, 0, bad
 	}
-	data := make([]byte, int(info.Size()))
-	if _, e = io.ReadFull(f, data); e != nil {
-		return "", nil, bad
-	}
-	return name, data, nil
+	return name, f, int(info.Size()), nil
 }
 
 // A unique private directory keeps the sender's basename intact. Never
 // overwrite an existing entry or follow a destination symlink.
 func save(dir, name string, data []byte) (string, error) {
+	return saveWith(dir, name, func(w io.Writer) error { _, err := w.Write(data); return err })
+}
+func saveWith(dir, name string, write func(io.Writer) error) (string, error) {
 	if !safeName(name) {
 		return "", errors.New("unsafe filename")
 	}
@@ -95,7 +107,7 @@ func save(dir, name string, data []byte) (string, error) {
 		root.Remove(child)
 		return "", e
 	}
-	_, e = f.Write(data)
+	e = write(f)
 	if e == nil {
 		e = f.Sync()
 	}
