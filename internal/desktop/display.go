@@ -31,6 +31,11 @@ func (d *display) read() {
 		}
 		var msg tea.Msg
 		switch {
+		case in.Blurred != nil:
+			msg = tea.FocusMsg{}
+			if *in.Blurred {
+				msg = tea.BlurMsg{}
+			}
 		case in.Size != nil:
 			in.Size.Width = min(600, max(1, in.Size.Width))
 			in.Size.Height = min(200, max(1, in.Size.Height))
@@ -151,6 +156,9 @@ func (t *terminal) read() tea.Msg {
 func (t *terminal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var event input
 	switch m := msg.(type) {
+	case tea.BlurMsg, tea.FocusMsg:
+		_, blurred := msg.(tea.BlurMsg)
+		event.Blurred = &blurred
 	case tea.WindowSizeMsg:
 		event.Size = &m
 	case tea.PasteMsg:
@@ -175,6 +183,7 @@ func (t *terminal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		t.view = tea.NewView(m.Screen)
 		t.view.AltScreen = true
+		t.view.ReportFocus = true
 		t.view.Cursor = m.Cursor
 		return t, t.read
 	default:

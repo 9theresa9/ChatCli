@@ -53,6 +53,10 @@ func preview(name string, data []byte, plain bool) string {
 	if img == nil {
 		return "Not a supported image. Use /files or /export N."
 	}
+	return thumbnail(img, plain) + name
+}
+
+func thumbnail(img image.Image, plain bool) string {
 	box := img.Bounds()
 	width := min(36, box.Dx(), max(1, 20*box.Dx()/box.Dy()))
 	height := min(10, max(1, width*box.Dy()/box.Dx()/2))
@@ -71,5 +75,5 @@ func preview(name string, data []byte, plain bool) string {
 		}
 		buf.WriteByte('\n')
 	}
-	return buf.String() + name
+	return buf.String()
 }

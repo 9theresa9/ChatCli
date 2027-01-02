@@ -53,6 +53,14 @@ func open(key []byte, name string, data []byte) ([]byte, error) {
 }
 func derive(pass, salt []byte) []byte { return argon2.IDKey(pass, salt, 3, 64*1024, 2, 32) }
 
+func wrapKey(b *bolt.Bucket, pass, key []byte) error {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	wrap := derive(pass, salt)
+	defer clear(wrap)
+	return b.Put([]byte("unlock"), append(salt, seal(wrap, "unlock", key)...))
+}
+
 // Create requires an absent path. Unlock must never initialize an empty or
 // corrupted database. Creation publishes a fully initialized file in one link.
 func Create(path string, pass, meta []byte) (*Store, error) {
@@ -72,10 +80,6 @@ func Create(path string, pass, meta []byte) (*Store, error) {
 	if e != nil {
 		return nil, e
 	}
-	salt := make([]byte, 16)
-	rand.Read(salt)
-	wrap := derive(pass, salt)
-	defer clear(wrap)
 	key := make([]byte, 32)
 	rand.Read(key)
 	defer clear(key)
@@ -84,7 +88,7 @@ func Create(path string, pass, meta []byte) (*Store, error) {
 		if e != nil {
 			return e
 		}
-		if e = b.Put([]byte("unlock"), append(salt, seal(wrap, "unlock", key)...)); e != nil {
+		if e = wrapKey(b, pass, key); e != nil {
 			return e
 		}
 		if e = b.Put([]byte("count"), seal(key, "count", make([]byte, 8))); e != nil {
@@ -102,7 +106,8 @@ func Create(path string, pass, meta []byte) (*Store, error) {
 	if e = os.Link(tmp, path); e != nil {
 		return nil, e
 	}
-	s, _, e := Unlock(path, pass, nil)
+	s, data, e := Unlock(path, pass, nil)
+	clear(data)
 	return s, e
 }
 func Unlock(path string, pass []byte, visit func([]byte) error) (*Store, []byte, error) {

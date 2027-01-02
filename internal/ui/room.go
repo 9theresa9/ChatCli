@@ -35,6 +35,8 @@ const (
 )
 
 type roomUI struct {
+	owner                         *Session
+	background                    bool
 	private                       *chat.Client
 	searching                     *roomSearch
 	inbox                         string
@@ -52,9 +54,22 @@ type roomUI struct {
 }
 
 func (u *roomUI) close() error {
+	u.editor.stopAI()
 	clear(u.editor.input[:cap(u.editor.input)])
 	clear(u.confirmation)
 	room := u.room
+	if room != nil && u.owner != nil && u.background && u.started {
+		room.Confirm("")
+		room.Files.CancelPreview()
+		if u.owner.rooms == nil {
+			u.owner.rooms = make(map[int]*chat.Room)
+		}
+		u.owner.rooms[max(1, u.slot)] = room
+		if u.owner.roomAccess != nil {
+			u.owner.roomAccess[max(1, u.slot)] = true
+		}
+		room = nil
+	}
 	*u = roomUI{} // queued ticks must not retain the unlocked view
 	if room != nil {
 		return room.Close()
@@ -100,10 +115,17 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = v.Width
 		m.height = v.Height
+	case tea.FocusMsg:
+		m.blurred = false
+	case tea.BlurMsg:
+		m.blurred = true
+	case aiResult:
+		m.finishAI(v, u.snapshot.Self)
 	case roomTick:
 		if v.owner != u {
 			return u, nil
 		}
+		u.readVisible()
 		u.refresh()
 		return u, u.Init()
 	case tea.PasteMsg:
@@ -173,6 +195,21 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					return u, nil
 				}
+				if name == "/ai" || strings.HasPrefix(name, "/ai ") {
+					return u, m.askAI(name, u.snapshot.Self, u.room)
+				}
+				if name == "/unread" && u.room != nil {
+					u.jumpUnread()
+					return u, nil
+				}
+				if text, ok := u.roomTools(name); ok {
+					m.overlay = text
+					u.note = ""
+					u.end = 0
+					u.offset = 0
+					u.refresh()
+					return u, nil
+				}
 				if u.historyCommand(name) {
 					return u, nil
 				}
@@ -185,13 +222,25 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "":
 					return u, nil
 				case "/rooms":
-					m.overlay = roomList(u.dir)
+					m.overlay = roomList(u.dir, u.owner, u)
+				case "/background on", "/background off", "/background":
+					if u.owner == nil || !u.started {
+						u.note = "Start an online room in desktop mode first."
+						return u, nil
+					}
+					if name != "/background" {
+						u.background = name == "/background on"
+					}
+					u.note = fmt.Sprintf("Keep room running after /home or detach: %t. /leave locks it.", u.background)
 				case "/home", "/leave":
+					if name == "/leave" {
+						u.background = false
+					}
 					return u.exit()
 				case "/quit", "/exit":
 					return u, tea.Quit
 				case "/help":
-					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp + "\n" + searchHelp + "\n" + notifyHelp
+					m.overlay = "/ Commands   // Send a slash   Esc Back\n" + roomHelp + "\n" + replyHelp + "\n" + searchHelp + "\n" + notifyHelp + "\n" + actionHelp + "\n/mention N text · /background on|off · /confirm all includes offline members"
 				case "/members":
 					u.page = members
 				case "/invite":
@@ -351,6 +400,16 @@ func (u *roomUI) unlock() {
 			u.note = "Passphrases differ. Try again."
 			return
 		}
+	}
+	if r := u.parked(max(1, u.slot)); r != nil {
+		if !r.Resume(pass) {
+			u.note = "Cannot unlock this room."
+			return
+		}
+		delete(u.owner.rooms, max(1, u.slot))
+		u.background, u.started, u.room, u.page = true, true, r, talking
+		u.limit(50)
+		return
 	}
 	r, e := chat.OpenRoomSlot(u.dir, max(1, u.slot), pass, u.fresh, loadLook(u.dir).tint())
 	if e != nil {
@@ -585,6 +644,9 @@ func (u *roomUI) View() tea.View {
 			title += "    offline"
 		}
 		escape, hints := "Esc Lock", "F3 Members   PgUp History"
+		if u.background {
+			escape = "Esc Background"
+		}
 		if u.started && s.Owner == s.Self {
 			hints += "   F2 Invite"
 		}
@@ -624,20 +686,22 @@ func (u *roomUI) View() tea.View {
 	return compose(&m, title, rows, prompt)
 }
 
+func (u *roomUI) postLine(p chat.Post) string {
+	name := chat.Nickname(p.Author)
+	if u.snapshot.Self == p.Author {
+		name = "Me"
+	}
+	receipt := ""
+	if p.Recipients > 0 {
+		receipt = fmt.Sprintf("Delivered %d/%d  Read %d/%d", p.Delivered, p.Recipients, p.Read, p.Recipients)
+	}
+	body := strings.ReplaceAll(p.Text, "@"+u.snapshot.Self, "@you")
+	return "  " + messageLine(u.editor.plain, p.Color, p.Number, p.At, name+" > "+renderCode(body, u.editor.plain), strings.TrimSpace(receipt+" "+p.Label()))
+}
 func (u *roomUI) logLines() []string {
-	s := u.snapshot
-	plain := u.editor.plain
 	var lines []string
-	for _, p := range s.Posts {
-		name := chat.Nickname(p.Author)
-		if s.Self == p.Author {
-			name = "Me"
-		}
-		receipt := ""
-		if p.Recipients > 0 {
-			receipt = fmt.Sprintf("Delivered %d/%d  Read %d/%d", p.Delivered, p.Recipients, p.Read, p.Recipients)
-		}
-		lines = append(lines, "  "+messageLine(plain, p.Color, p.Number, p.At, name+" > "+p.Text, receipt))
+	for _, p := range u.snapshot.Posts {
+		lines = append(lines, u.postLine(p))
 	}
 	return strings.Split(ansi.Hardwrap(strings.Join(lines, "\n"), max(1, u.editor.width-1), true), "\n")
 }
@@ -659,8 +723,8 @@ func (u *roomUI) scroll(up bool) {
 			u.offset = min(limit, u.offset+step)
 			return
 		}
-		if u.end-u.first > len(u.snapshot.Posts) {
-			u.end -= len(u.snapshot.Posts)
+		if u.end-u.first > 100 {
+			u.end -= 100
 			u.offset = 0
 			u.refresh()
 		}

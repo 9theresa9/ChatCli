@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/history"
+	"github.com/9theresa9/ChatCli/internal/mailbox"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"github.com/9theresa9/ChatCli/internal/transfer"
@@ -35,7 +36,10 @@ func (q *queue) pop(tx *history.Tx, key string) error {
 }
 
 type mailPage struct {
-	Mailbox                  *announcement `json:",omitempty"`
+	Mirror                   *mirrorPage    `json:",omitempty"`
+	LocalRelay               bool           `json:",omitempty"`
+	Relay                    *mailbox.Frame `json:",omitempty"`
+	RelayKeys                *announcement  `json:",omitempty"`
 	Name                     string
 	Message                  *directMessage
 	Delivered, Read, ReadAck string
@@ -152,11 +156,19 @@ func setStatus(tx *history.Tx, id string, pos int, state string) error {
 	if ref.State == "Read" || ref.State == state {
 		return nil
 	}
+	if ref.Deleted {
+		return nil
+	}
+	if e := recordCopy(tx, id, pos); e != nil {
+		return e
+	}
 	ref.State = state
 	return tx.Put(key, ref)
 }
 func (n *Client) MarkRead(pos int) bool {
-	id := n.Focus()
+	return n.MarkSeen(n.Focus(), pos)
+}
+func (n *Client) MarkSeen(id string, pos int) bool {
 	if n.vault == nil || id == "" || pos < 1 {
 		return false
 	}
@@ -167,7 +179,10 @@ func (n *Client) MarkRead(pos int) bool {
 		if ok, e := tx.Get("log/"+id, &l); !ok || e != nil || !l.Verified {
 			return denied
 		}
-		if ok, e := tx.Get(key, &ref); !ok || e != nil || ref.Sent {
+		if ok, e := tx.Get(key, &ref); !ok || e != nil || ref.Sent || ref.Deleted {
+			return denied
+		}
+		if ref.State == "Recalled" {
 			return denied
 		}
 		if ref.State == "Read" {
@@ -182,9 +197,14 @@ func (n *Client) MarkRead(pos int) bool {
 				return e
 			}
 		}
+		if e := recordCopy(tx, id, pos); e != nil {
+			return e
+		}
+		if err := schedule(tx, id, pos); err != nil {
+			return err
+		}
 		ref.State = "Read"
-		l.Unread = max(0, l.Unread-1)
-		if e = tx.Put(key, ref); e != nil {
+		if e = consumeUnread(tx, id, &l, pos, ref); e != nil {
 			return e
 		}
 		return tx.Put("log/"+id, l)
@@ -203,6 +223,13 @@ func validMail(m directMessage) bool {
 }
 func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 	id := s.id
+	var relay *mailbox.Link
+	defer func() {
+		if relay != nil {
+			n.office.detach(id, relay)
+		}
+	}()
+	var mirror *mirrorPage
 	var delivered, readAck, remoteName string
 	init := true
 	for {
@@ -210,10 +237,24 @@ func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 		if e != nil {
 			return
 		}
-		page.Mailbox = n.office.advertise(id)
+		page.LocalRelay = true
+		page.RelayKeys = n.office.advertise(id)
 		page.Delivered = delivered
 		page.ReadAck = readAck
 		page.File = files.Next()
+		if page.File == nil && page.Message == nil {
+			if e = n.vault.View(func(tx *history.Tx) error {
+				var err error
+				page.Mirror, err = mirrorOut(tx, id, mirror, n)
+				return err
+			}); e != nil {
+				return
+			}
+		}
+		// Leave room for JSON expansion inside the 60 KB private round.
+		if relay != nil && len(encoded(page)) <= 32000 {
+			page.Relay = relay.Next()
+		}
 		var p mailPage
 		if network.Round(s.Conn, first, page, &p) != nil || !validLabel(p.Name) || len(p.Delivered) > 32 || len(p.Read) > 32 || len(p.ReadAck) > 32 {
 			return
@@ -221,7 +262,14 @@ func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 		if _, ok := n.Snapshot().Friends[id]; !ok {
 			return
 		}
-		if n.negotiate(id, p.Mailbox) != nil {
+		if e := n.acceptCopy(id, p.Mirror); e != nil {
+			return
+		}
+		mirror = p.Mirror
+		if relay == nil && p.LocalRelay {
+			relay = n.office.attach(id)
+		}
+		if n.negotiate(id, p.RelayKeys) != nil || relay != nil && relay.Receive(n.vault, id, p.Relay) != nil {
 			return
 		}
 		if init || remoteName != p.Name || p.Delivered != "" || p.Read != "" || p.ReadAck != "" {
@@ -229,6 +277,11 @@ func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 				return
 			}
 			n.revision.Add(1)
+			if init || remoteName != p.Name {
+				if warning := n.IdentityWarning(id, p.Name); warning != "" {
+					n.emit(Event{Kind: Notice, Text: warning})
+				}
+			}
 			init = false
 			remoteName = p.Name
 		}
@@ -259,10 +312,10 @@ func (n *Client) mailLoop(s *session, first bool, files *transfer.Link) {
 			}
 		}
 		delay := 180 * time.Millisecond
-		if page.Message != nil || p.Message != nil || p.Read != "" || page.Read != "" {
+		if page.Message != nil || p.Message != nil || p.Read != "" || page.Read != "" || page.Mirror != nil && page.Mirror.Index != 0 || mirror != nil && mirror.Index != 0 {
 			delay = 25 * time.Millisecond
 		}
-		if page.File != nil || p.File != nil {
+		if page.File != nil || p.File != nil || page.Relay != nil || p.Relay != nil {
 			delay = 3 * time.Millisecond
 		}
 		select {
@@ -281,4 +334,30 @@ func labelText(m directMessage) string {
 		return time.UnixMilli(m.At).Local().Format("2006-01-02 15:04:05") + " " + s
 	}
 	return "[unknown time] " + s
+}
+
+// A withdrawal clears the unread badge without claiming the message was read.
+func consumeUnread(tx *history.Tx, id string, l *directLog, pos int, ref directRef) error {
+	if err := tx.Put(privateKey(id, pos), ref); err != nil {
+		return err
+	}
+	l.Unread = max(0, l.Unread-1)
+	if l.Unread == 0 {
+		l.FirstUnread = 0
+		return nil
+	}
+	if l.FirstUnread != pos && l.FirstUnread != 0 {
+		return nil
+	}
+	for i := max(l.FirstUnread, 1); i <= l.Count; i++ {
+		var next directRef
+		if ok, err := tx.Get(privateKey(id, i), &next); err != nil || !ok {
+			return history.ErrLocked
+		}
+		if !next.Deleted && !next.Sent && next.State != "Read" && next.State != "Recalled" {
+			l.FirstUnread = i
+			return nil
+		}
+	}
+	return history.ErrLocked
 }

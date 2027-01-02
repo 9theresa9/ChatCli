@@ -36,12 +36,28 @@ func serve(dir string, extensions *extension.Registry) error {
 	var clients sync.WaitGroup
 	slots := make(chan struct{}, 12)
 	go func() {
-		<-ctx.Done()
-		s.lease.Lock()
-		s.closeErr = s.session.Close()
-		s.lease.Unlock()
-		ln.Close()
-		close(s.done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				s.lease.Lock()
+				s.closeErr = errors.Join(s.closeErr, s.session.Close())
+				s.lease.Unlock()
+				ln.Close()
+				close(s.done)
+				return
+			case now := <-ticker.C:
+				// While attached the foreground event loop owns idle expiry.
+				if s.lease.TryLock() {
+					if err := s.session.LockIfIdle(now); err != nil {
+						s.closeErr = err
+						cancel()
+					}
+					s.lease.Unlock()
+				}
+			}
+		}
 	}()
 	for {
 		c, e := ln.Accept()

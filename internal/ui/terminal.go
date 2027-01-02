@@ -2,6 +2,8 @@ package ui
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -18,9 +20,12 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-// Session is leased to one terminal at a time. Only private clients survive
+// Session is leased to one terminal at a time. Opted-in rooms and private clients survive
 // detachment. The process owner calls Close after the lease ends.
 type Session struct {
+	rooms      map[int]*chat.Room
+	roomAccess map[int]bool
+	idle       idleLock
 	alerts     *alerts
 	Extensions *extension.Registry
 	private    *chat.Client
@@ -35,16 +40,29 @@ func (s *Session) set(c *chat.Client) {
 	}
 }
 
-func (s *Session) Close() error {
-	if s.private == nil {
+func (s *Session) closeRooms() error {
+	if s == nil {
 		return nil
 	}
-	err := s.private.Shutdown()
+	var err error
+	for slot, r := range s.rooms {
+		err = errors.Join(err, r.Close())
+		delete(s.rooms, slot)
+	}
+	return err
+}
+func (s *Session) Close() error {
+	err := s.closeRooms()
+	if s.private == nil {
+		return err
+	}
+	err = errors.Join(err, s.private.Shutdown())
 	s.set(nil)
 	return err
 }
 
 type Options struct {
+	idle                         *idleLock
 	alerts                       *alerts
 	Bell, Desktop                Notifier
 	Extensions                   *extension.Registry
@@ -56,6 +74,7 @@ type Options struct {
 }
 
 func Run(o Options) error {
+	o.idle = &idleLock{}
 	if err := o.Detect(); err != nil {
 		return err
 	}
@@ -81,6 +100,14 @@ func Run(o Options) error {
 	return interact(o, direct)
 }
 func (s *Session) Attach(o Options, display func(tea.Model) error) error {
+	if err := s.LockIfIdle(time.Now()); err != nil {
+		return err
+	}
+	// A parked room must be unlocked again in each new terminal before its
+	// name, unread count or preview can be displayed.
+	s.roomAccess = make(map[int]bool)
+	defer clear(s.roomAccess)
+	o.idle = &s.idle
 	o.session = s
 	o.Extensions = s.Extensions
 	if s.alerts == nil {
@@ -94,11 +121,15 @@ func (s *Session) Attach(o Options, display func(tea.Model) error) error {
 	defer o.alerts.attach(nil)
 	o.display = display
 	if s.private != nil {
-		gate := &launcher{launch: &launch{dir: o.Dir, plain: o.Plain, hosted: true}, resume: s.private}
+		gate := &launcher{launch: &launch{idle: o.idle, dir: o.Dir, plain: o.Plain, hosted: true}, resume: s.private}
 		gate.askPass(5)
 		gate.password.fresh = false
 		defer gate.password.wipe()
-		if err := display(gate); err != nil || gate.choice == 0 {
+		err := display(gate)
+		if gate.expired {
+			return errors.Join(err, s.Close())
+		}
+		if err != nil || gate.choice == 0 {
 			return err
 		}
 	}
@@ -128,7 +159,7 @@ func interact(o Options, direct bool) error {
 	}()
 	notice := ""
 	for {
-		l := &launch{alerts: o.alerts, extensions: o.Extensions, owner: o.session, hosted: o.session != nil, background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
+		l := &launch{idle: o.idle, alerts: o.alerts, extensions: o.Extensions, owner: o.session, hosted: o.session != nil, background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
 		notice = ""
 		app := &launcher{launch: l}
 		var initial *privatePrompt
@@ -147,6 +178,10 @@ func interact(o Options, direct bool) error {
 		}
 		if closeErr := app.closeRoom(); err == nil {
 			err = closeErr
+		}
+		if app.expired && o.session != nil {
+			bg = nil
+			return errors.Join(err, o.session.Close())
 		}
 		if err != nil {
 			return err
@@ -215,7 +250,7 @@ func run(o Options, l *launch) error {
 		defer n.Close()
 	}
 	o.session.set(l.background)
-	u := &console{alerts: o.alerts, extensions: o.Extensions, hosted: o.session != nil, dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
+	u := &console{idle: o.idle, alerts: o.alerts, extensions: o.Extensions, hosted: o.session != nil, dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
 	if o.Line {
 		return u.lines()
 	}
@@ -231,12 +266,17 @@ func run(o Options, l *launch) error {
 	}
 	m.stop = make(chan struct{})
 	defer close(m.stop)
+	defer m.stopAI()
 	err = o.show(m)
 	if m.lock {
-		if e := n.Shutdown(); e != nil {
-			err = e
+		if o.session != nil {
+			err = errors.Join(err, o.session.Close())
+		} else if l.background != nil && l.background != n {
+			err = errors.Join(err, l.background.Shutdown())
 		}
-		o.session.set(nil)
+		if o.session == nil || cfg.Simulation {
+			err = errors.Join(err, n.Shutdown())
+		}
 		l.background = nil
 	}
 	l.back = m.back
@@ -246,16 +286,31 @@ func run(o Options, l *launch) error {
 func (u *console) lines() error {
 	fmt.Println(u.welcome())
 	input := make(chan string)
+	done := make(chan struct{})
+	defer close(done)
+	timer := time.NewTicker(time.Second)
+	defer timer.Stop()
 	go func() {
 		defer close(input)
 		scan := bufio.NewScanner(os.Stdin)
 		for scan.Scan() {
-			input <- scan.Text()
+			select {
+			case input <- scan.Text():
+			case <-done:
+				return
+			}
 		}
 	}()
 	for {
 		select {
+		case <-timer.C:
+			if u.idle.expired(time.Now()) {
+				return nil
+			}
 		case line, ok := <-input:
+			if u.idle.event(tea.KeyPressMsg{}) {
+				return nil
+			}
 			if !ok || line == "/exit" || line == "/quit" {
 				return nil
 			}
@@ -267,6 +322,11 @@ func (u *console) lines() error {
 }
 
 type model struct {
+	shown        []chat.DirectRow
+	shownPeer    string
+	cancelAI     context.CancelFunc
+	aiJob        context.Context
+	blurred      bool
 	stop         chan struct{}
 	transcript   string
 	revision     uint64
@@ -327,17 +387,28 @@ func (m *model) Init() tea.Cmd {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.lock || m.console != nil && m.idle.event(msg) {
+		m.lock = true
+		return m, tea.Quit
+	}
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = v.Width
 		m.height = v.Height
+	case tea.FocusMsg:
+		m.blurred = false
+	case tea.BlurMsg:
+		m.blurred = true
+	case aiResult:
+		m.finishAI(v, m.Focus())
 	case refresh:
+		m.readVisible()
 		m.refreshInbox()
 		if m.easy == nil || m.easy.stage == chatting {
 			return m, pulse()
 		}
 		m.scan(time.Time(v))
-		if m.easy.stage != ended {
+		if m.easy.stage != ended || m.idle != nil && m.idle.interval > 0 {
 			return m, pulse()
 		}
 		return m, nil
@@ -402,6 +473,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.overlay = result
 					return m, nil
 				}
+				if m.Persistent() && (name == "/ai" || strings.HasPrefix(name, "/ai ")) {
+					return m, m.askAI(name, m.Focus(), m.Client)
+				}
 				if m.inboxCommand(name) {
 					return m, nil
 				}
@@ -429,7 +503,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					} else {
 						m.overlay = "  /home Go home    /quit Quit    // Send a slash\n" + replyHelp + "\n" + searchHelp + "\n" + notifyHelp
 						if m.Persistent() {
-							m.overlay += "\n" + chat.MailboxHelp
+							m.overlay += "\n" + chat.RelayHelp + "\n" + actionHelp
 						}
 					}
 				default:
@@ -497,6 +571,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) View() tea.View {
+	if m.lock {
+		return screen("Locked.", false)
+	}
 	if m.picker != nil {
 		view := *m.picker
 		view.width, view.height = m.width, m.height
@@ -535,7 +612,7 @@ func (m *model) View() tea.View {
 	status := "Esc Back   Enter to send   // Send a slash"
 	if m.easy != nil && m.Persistent() && !m.LAN() {
 		status = "Esc Back   F2 Enable Wi-Fi   Local only - messages queue until connected"
-		if note := m.MailboxHint(); note != "" {
+		if note := m.RelayHint(); note != "" {
 			status = "Esc Back   F2 Enable Wi-Fi   " + note
 		}
 	} else if m.WiFiPaused() {
@@ -556,6 +633,7 @@ func (m *model) insert(text string) {
 func screen(body string, caret bool) tea.View {
 	v := tea.NewView(body)
 	v.AltScreen = true
+	v.ReportFocus = true
 	if caret {
 		last := body[strings.LastIndex(body, "\n")+1:]
 		v.Cursor = tea.NewCursor(ansi.StringWidth(last), strings.Count(body, "\n"))

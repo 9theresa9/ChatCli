@@ -28,6 +28,18 @@ func TestDisplayBoundsAndDisconnect(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("missing window event")
 	}
+	term := &terminal{c: client}
+	for _, event := range []tea.Msg{tea.BlurMsg{}, tea.FocusMsg{}} {
+		term.Update(event)
+		select {
+		case got := <-d.events:
+			if got != event {
+				t.Fatal("focus event", got)
+			}
+		case <-ctx.Done():
+			t.Fatal("missing focus event")
+		}
+	}
 	client.Close()
 	<-ctx.Done()
 	if ctx.Err() != context.Canceled {

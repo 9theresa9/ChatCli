@@ -2,10 +2,7 @@ package chat
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/x509"
 	"errors"
-	"net/http"
 	"sync"
 	"time"
 
@@ -14,73 +11,67 @@ import (
 	"github.com/libp2p/go-libp2p/core/crypto"
 )
 
-// Announcements travel only inside the already authenticated private stream.
-// Each pair owns an independent receiving key. Never ask a relay for keys.
+// Only a direct authenticated conversation can bind both endpoints to
+// the same verified helper. The helper never supplies encryption keys.
 type announcement struct {
-	Origin, Public, Accepted [32]byte
+	Route            [32]byte
+	Public, Accepted [32]byte
 }
 type consent struct {
-	Pin          string `json:",omitempty"`
-	Origin       string
+	Helper       string
 	Keys         mailbox.Keys
 	First, Files int
 	Ready        bool
 }
 type subscription struct {
-	// Only the serial dispatcher advances this hint, reset on consent change.
-	readCursor uint64
-	http       *http.Client
+	cursor relayCursor
 	consent
 	ctx    context.Context
 	cancel context.CancelFunc
 	status string
-	failed bool
 }
 type office struct {
 	ctx   context.Context
 	mu    sync.Mutex
+	self  string
 	key   crypto.PrivKey
-	roots *x509.CertPool
 	subs  map[string]*subscription
+	links map[string]*mailbox.Link
 }
 
-func (n *Client) initOffice(key crypto.PrivKey, roots *x509.CertPool) error {
-	o := &office{ctx: n.ctx, key: key, roots: roots, subs: make(map[string]*subscription)}
+const relayKey = "relay/v1/"
+
+func (n *Client) initOffice(key crypto.PrivKey) error {
+	o := &office{ctx: n.ctx, self: n.Self(), key: key, subs: make(map[string]*subscription), links: make(map[string]*mailbox.Link)}
 	n.office = o
 	for id := range n.known {
 		var c consent
-		if err := n.vault.View(func(t *history.Tx) error { _, e := t.Get("consent/"+id, &c); return e }); err != nil {
+		if err := n.vault.View(func(t *history.Tx) error { _, e := t.Get(relayKey+id, &c); return e }); err != nil {
 			return err
 		}
-		if c.Origin != "" {
-			if c.Keys.Public == [32]byte{} || c.Keys.Secret == [32]byte{} {
+		if c.Helper != "" && n.known[c.Helper] && id != c.Helper {
+			if c.Keys.Public == [32]byte{} || c.Keys.Secret == [32]byte{} || c.Ready && c.Keys.Remote == [32]byte{} {
 				return history.ErrLocked
-			}
-			// A legacy origin rejected by stricter URL checks must not
-			// block access to local history or fall back to unpinned TLS.
-			if !mailbox.Endpoint(c.Origin) || c.Pin != "" && !mailbox.ValidPin(c.Pin) {
-				continue
 			}
 			o.replace(id, c)
 		}
 	}
-	n.workers.Add(1)
-	go n.dispatch()
+	n.workers.Go(n.dispatch)
 	return nil
 }
+
 func (o *office) replace(id string, c consent) {
 	if old := o.subs[id]; old != nil {
 		old.cancel()
-		old.http.CloseIdleConnections()
 		delete(o.subs, id)
 	}
-	if c.Origin != "" {
+	if c.Helper != "" {
 		ctx, cancel := context.WithCancel(o.ctx)
-		state := "Waiting for both devices to enable the same mailbox."
+		state := "Waiting for direct confirmation."
 		if c.Ready {
-			state = "Keys confirmed. Checking mailbox."
+			state = "Relay enabled"
 		}
-		o.subs[id] = &subscription{consent: c, ctx: ctx, cancel: cancel, status: state, http: mailbox.NewTransport(o.roots, c.Pin)}
+		o.subs[id] = &subscription{ctx: ctx, cancel: cancel, consent: c, status: state}
 	}
 }
 func (o *office) stop() {
@@ -94,83 +85,109 @@ func (o *office) stop() {
 	}
 }
 
-const MailboxHelp = "/mailbox on https://host[:port] [sha256/PIN] | /mailbox id | /mailbox off"
-
-func (n *Client) Mailbox(args []string) string {
-	if len(args) == 1 && args[0] == "id" && n.office != nil {
-		return "Your device ID: " + n.Self()
+// One link per authenticated device. There is no separate listener, DNS
+// lookup, dial path or server process for relay traffic.
+func (o *office) attach(id string) *mailbox.Link {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	l := mailbox.NewLink(o.self, id)
+	o.links[id] = l
+	return l
+}
+func (o *office) detach(id string, l *mailbox.Link) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.links[id] == l {
+		delete(o.links, id)
 	}
-	id := n.Focus()
-	if id == "" || n.office == nil {
-		return "Select a verified private contact first."
+	l.Close()
+}
+
+const RelayHelp = "/relay id | /relay via HELPER_ID | /relay off | /relay allow ID_A ID_B | /relay deny ID_A ID_B"
+
+func (n *Client) Relay(args []string) string {
+	if len(args) == 1 && args[0] == "id" {
+		return "Your device ID: " + n.Self()
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if !n.known[id] {
-		return "Unknown device"
+	if n.office == nil {
+		return "Unlock a saved private chat first."
 	}
 	o := n.office
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if len(args) == 3 && (args[0] == "allow" || args[0] == "deny") {
+		a, b := args[1], args[2]
+		if a == b || !n.known[a] || !n.known[b] {
+			return "Choose two different verified contacts by full ID."
+		}
+		allow := args[0] == "allow"
+		if err := n.vault.Update(func(t *history.Tx) error { return mailbox.Permit(t, a, b, allow) }); err != nil {
+			return "Cannot update local relay permissions. Check storage."
+		}
+		if allow {
+			return "This device may now carry sealed messages between these two contacts."
+		}
+		return "Pair disabled. Local relay copies cleared."
+	}
+	id := n.focus
+	if id == "" || !n.known[id] {
+		return "Select a verified private contact first. " + RelayHelp
+	}
 	s := o.subs[id]
 	if len(args) == 0 {
 		if s == nil {
-			return "Mailbox off. Both devices must opt in while connected. " + MailboxHelp
+			return "Relay off. " + RelayHelp
 		}
-		trust := "system TLS"
-		if s.Pin != "" {
-			trust = "TLS + " + s.Pin
-		}
-		return s.status + "  " + s.Origin + "  " + trust + "  /mailbox off"
+		return s.status + " via " + s.Helper + "  /relay off"
 	}
 	var c consent
 	switch {
 	case len(args) == 1 && args[0] == "off":
-	case (len(args) == 2 || len(args) == 3) && args[0] == "on" && mailbox.Endpoint(args[1]):
-		if len(args) == 3 {
-			if !mailbox.ValidPin(args[2]) {
-				return "Invalid SPKI pin. Use sha256/ followed by the base64 SHA-256 digest."
-			}
-			c.Pin = args[2]
+	case len(args) == 2 && args[0] == "via":
+		if args[1] == id || !n.known[args[1]] {
+			return "Choose a different verified local helper by full ID."
 		}
 		if s != nil {
-			return "Already configured. Use /mailbox off before changing servers."
+			return "Use /relay off before changing helpers."
 		}
 		if conn := n.sessions[id]; conn == nil || !conn.mail {
-			return "Connect directly to this device first."
+			return "Connect directly to this contact first."
 		}
-		keys, e := mailbox.Generate()
-		if e != nil {
-			return "Cannot generate mailbox keys"
+		keys, err := mailbox.Generate()
+		if err != nil {
+			return "Cannot generate local relay keys."
 		}
-		c.Origin, c.Keys = args[1], keys
+		c.Helper, c.Keys = args[1], keys
 	default:
-		return "Use " + MailboxHelp
+		return RelayHelp
 	}
-	if err := n.vault.Update(func(t *history.Tx) error {
-		if c.Origin == "" {
-			return t.Remove("consent/" + id)
+	if e := n.vault.Update(func(t *history.Tx) error {
+		if c.Helper == "" {
+			return t.Remove(relayKey + id)
 		}
-		return t.Put("consent/"+id, c)
-	}); err != nil {
-		return "Cannot save mailbox settings"
+		return t.Put(relayKey+id, c)
+	}); e != nil {
+		return "Cannot save relay preference."
 	}
 	o.replace(id, c)
-	if c.Origin == "" {
+	if c.Helper == "" {
 		n.boxes[id].ClearMailPreview()
-		return "Mailbox off. Previously uploaded items expire on the server."
+		return "Relay off. Existing copies on the helper expire within seven days."
 	}
-	return "Mailbox requested. Confirm /mailbox on both devices before disconnecting."
+	return "Relay requested. Both contacts must select the same helper before disconnecting."
 }
+
 func (o *office) advertise(id string) *announcement {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	s := o.subs[id]
-	if s == nil {
-		return nil
+	if s := o.subs[id]; s != nil {
+		return &announcement{mailbox.RouteTag(o.self, id, s.Helper), s.Keys.Public, s.Keys.Remote}
 	}
-	return &announcement{sha256.Sum256([]byte(s.Origin)), s.Keys.Public, s.Keys.Remote}
+	return nil
 }
+
 func (n *Client) negotiate(id string, a *announcement) error {
 	n.mu.Lock()
 	files := n.boxes[id]
@@ -182,7 +199,7 @@ func (n *Client) negotiate(id string, a *announcement) error {
 	if s == nil {
 		return nil
 	}
-	if a == nil || a.Origin != sha256.Sum256([]byte(s.Origin)) || a.Public == [32]byte{} || s.Keys.Remote != [32]byte{} && a.Public != s.Keys.Remote {
+	if a == nil || a.Route != mailbox.RouteTag(o.self, id, s.Helper) || a.Public == [32]byte{} || s.Keys.Remote != [32]byte{} && a.Public != s.Keys.Remote {
 		if s.Keys.Remote == [32]byte{} {
 			return nil
 		}
@@ -190,7 +207,7 @@ func (n *Client) negotiate(id string, a *announcement) error {
 		if files != nil {
 			files.ClearMailPreview()
 		}
-		return n.vault.Update(func(t *history.Tx) error { return t.Remove("consent/" + id) })
+		return n.vault.Update(func(t *history.Tx) error { return t.Remove(relayKey + id) })
 	}
 	if a.Public == s.Keys.Remote && (s.Ready || a.Accepted != s.Keys.Public) {
 		return nil
@@ -209,49 +226,70 @@ func (n *Client) negotiate(id string, a *announcement) error {
 			return e
 		}
 		c.Files = files
-		return t.Put("consent/"+id, c)
+		return t.Put(relayKey+id, c)
 	}); err != nil {
 		return err
 	}
 	o.replace(id, c)
 	return nil
 }
+
 func (n *Client) dispatch() {
-	defer n.workers.Done()
 	o := n.office
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
+	sweep := time.NewTicker(time.Minute)
+	defer sweep.Stop()
 	for {
 		select {
 		case <-n.ctx.Done():
 			return
+		case <-sweep.C:
+			if err := mailbox.Sweep(n.vault); err != nil {
+				n.emit(Event{Kind: Notice, Text: "Relay cleanup failed. Check storage."})
+			}
+			continue
 		case <-tick.C:
 		}
 		o.mu.Lock()
 		jobs := make(map[string]*subscription)
 		for id, s := range o.subs {
+			// The peer can already have seen our acceptance when a direct
+			// connection drops. Receive using its pinned key, but do not send.
 			if s.Keys.Remote != [32]byte{} {
-				jobs[id] = s
+				if o.links[s.Helper] != nil {
+					jobs[id] = s
+				} else if s.Ready {
+					s.status = "Relay enabled (helper offline)"
+				}
 			}
 		}
 		o.mu.Unlock()
 		for id, s := range jobs {
-			if s.ctx.Err() != nil {
+			o.mu.Lock()
+			link := o.links[s.Helper]
+			round := *s
+			o.mu.Unlock()
+			if link == nil || s.ctx.Err() != nil {
 				continue
 			}
-			round := *s
-			e := n.syncMailbox(id, &round)
+			e := n.syncMailbox(id, &round, link)
 			o.mu.Lock()
 			if o.subs[id] == s {
-				s.readCursor = round.readCursor
-				if s.Ready {
-					s.status = "Mailbox enabled"
-				} else {
+				s.cursor = round.cursor
+				switch {
+				case !s.Ready:
 					s.status = "Waiting for direct confirmation."
-				}
-				s.failed = e != nil && !errors.Is(e, context.Canceled)
-				if s.failed {
-					s.status = "Mailbox sync failed. " + mailboxIssue(e)
+				case e == nil:
+					s.status = "Relay enabled"
+				case errors.Is(e, mailbox.ErrFull):
+					s.status = "Relay full. Will retry"
+				case errors.Is(e, mailbox.ErrOffline):
+					s.status = "Relay enabled (helper offline)"
+				case errors.Is(e, history.ErrLocked):
+					s.status = "Check local storage"
+				default:
+					s.status = "Relay sync failed. Check pair permission and connection"
 				}
 			}
 			o.mu.Unlock()
@@ -259,7 +297,7 @@ func (n *Client) dispatch() {
 	}
 }
 
-func (n *Client) MailboxHint() string {
+func (n *Client) RelayHint() string {
 	id := n.Focus()
 	o := n.office
 	if o == nil {
@@ -267,36 +305,8 @@ func (n *Client) MailboxHint() string {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	s := o.subs[id]
-	if s == nil {
-		return ""
+	if s := o.subs[id]; s != nil {
+		return s.status
 	}
-	if !s.Ready {
-		return "Mailbox waiting - /mailbox"
-	}
-	if s.failed {
-		return "Mailbox error - /mailbox"
-	}
-	return s.status
-}
-
-func mailboxIssue(err error) string {
-	switch {
-	case errors.Is(err, mailbox.ErrPin):
-		return "Server pin mismatch. Verify the key with the administrator."
-	case errors.Is(err, mailbox.ErrTLS):
-		return "Check the TLS certificate, hostname and device clock."
-	case errors.Is(err, context.DeadlineExceeded):
-		return "Request timed out. Check connectivity."
-	case errors.Is(err, mailbox.HTTPError(403)):
-		return "Access denied. Check the device pair and clocks."
-	case errors.Is(err, mailbox.HTTPError(429)):
-		return "Server busy or quota exceeded. Retrying."
-	case errors.Is(err, mailbox.ErrInvalid):
-		return "Invalid or unverifiable delivery."
-	case errors.Is(err, history.ErrLocked):
-		return "Check local history and disk space."
-	default:
-		return "Check the mailbox server and connectivity."
-	}
+	return ""
 }

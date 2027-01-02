@@ -44,11 +44,16 @@ func (h *Hub) focusLocked(peer string) error {
 	if active != nil && active.incoming && !active.confirmed {
 		h.invitationChanged()
 	}
+	if h.active == nil {
+		h.waiting = nil
+	}
+	h.extra = nil
+	h.previewError = ""
 	clear(h.links)
 	h.temporary, h.tempName, h.saved = nil, "", ""
 	return nil
 }
-func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte, created int64) (int, error) {
+func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte, created int64, roomAnswer string) (int, error) {
 	if h.vault == nil {
 		return 0, nil
 	}
@@ -59,9 +64,19 @@ func (h *Hub) storeFile(scope, peer string, offer Packet, sent bool, data []byte
 	err := h.vault.Update(func(t *history.Tx) error {
 		var e error
 		n, e = t.AddFile(scope, peer, name, sent, image, data)
+		if e == nil && roomAnswer != "" {
+			return t.Put(roomAnswer, "done")
+		}
 		if e == nil && !h.group {
 			if sent {
-				return t.Put("offer/"+scope, queuedFile{offer, n, created, 0})
+				item := queuedFile{offer, n, created, 0}
+				if current := h.outgoing(); current != nil && current.confirmed {
+					return t.Put("offer/"+scope, outbox{current.queued(), append(h.waiting, item)})
+				}
+				return t.Put("offer/"+scope, item)
+			}
+			if err := discardPartial(t, scope, offer.ID); err != nil {
+				return err
 			}
 			return t.Put("answer/"+scope+"/"+offer.ID, "done")
 		}
@@ -120,6 +135,10 @@ func (h *Hub) Catalog(cmd, arg string, plain bool) string {
 					if e != nil {
 						return e
 					}
+					if a.Name == "" {
+						rows = append(rows, fmt.Sprintf("#%d [deleted]", i))
+						continue
+					}
 					direction := "Received"
 					if a.Sent {
 						direction = "Sent"
@@ -138,6 +157,9 @@ func (h *Hub) Catalog(cmd, arg string, plain bool) string {
 			name, data = a.Name, b
 			return nil
 		})
+		if err == history.ErrFileDeleted {
+			return "Could not open deleted file."
+		}
 		if err != nil {
 			return "Could not open encrypted file. Check /files and your backup."
 		}
@@ -166,4 +188,63 @@ func (h *Hub) Catalog(cmd, arg string, plain bool) string {
 		return "Export failed. Check disk space and folder permissions."
 	}
 	return "Plaintext exported: " + displayPath(path)
+}
+
+// Delete removes local archive pointers without reusing numbers. The backing
+// shards and any exported plaintext are outside this operation.
+func (h *Hub) Delete(arg string) string {
+	args := strings.Fields(arg)
+	if len(args) != 2 || args[1] != "confirm" {
+		return "Use /deletefile N confirm or /deletefile all confirm. Exports are separate."
+	}
+	n, err := strconv.Atoi(args[0])
+	all := args[0] == "all"
+	if !all && (err != nil || n <= 0) {
+		return "Use a file number from /files."
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.active != nil || h.extra != nil || h.reading || len(h.roomQueue) != 0 {
+		return "Finish or cancel transfers and previews first. Check /queue."
+	}
+	if h.vault == nil {
+		if !all && (n != 1 || h.temporary == nil) {
+			return "No such file."
+		}
+		h.temporary, h.tempName, h.saved = nil, "", ""
+		return "Temporary file removed."
+	}
+	if h.scope == "" {
+		return "Select a conversation first."
+	}
+	err = h.vault.Update(func(tx *history.Tx) error {
+		total, err := tx.FileCount(h.scope)
+		if err != nil {
+			return err
+		}
+		start, end := n, n
+		if all {
+			start, end = 1, total
+			if err := discardPartial(tx, h.scope, ""); err != nil {
+				return err
+			}
+		}
+		if end > total {
+			return history.ErrLocked
+		}
+		for i := start; i <= end; i++ {
+			if _, err := tx.Info(h.scope, i); err != nil {
+				return err
+			}
+			if err := tx.Put(fmt.Sprintf("file/%s/%d", h.scope, i), history.Attachment{Number: i}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "Cannot remove files. Check /files and storage."
+	}
+	h.saved, h.note = "", ""
+	return "Local file entries removed. Exports are separate."
 }

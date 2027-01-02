@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"os"
 	"path/filepath"
 	"testing"
@@ -123,10 +124,12 @@ func TestRoomLifecycle(t *testing.T) {
 }
 func TestRoomLegacyIsolation(t *testing.T) {
 	d := t.TempDir()
-	_, _, e := identity.Open(d)
+	_, legacy, e := identity.Simulation()
 	checkRoom(t, e)
 	f := filepath.Join(d, "device.key")
-	old, e := os.ReadFile(f)
+	old, e := crypto.MarshalPrivateKey(legacy)
+	checkRoom(t, e)
+	e = os.WriteFile(f, old, 0600)
 	checkRoom(t, e)
 	r, e := OpenRoom(d, []byte("legacy test password"), true, 8)
 	checkRoom(t, e)

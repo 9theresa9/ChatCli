@@ -51,6 +51,22 @@ func (m *model) fileCommand(files *transfer.Hub, line string) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch cmd {
+	case "/queue":
+		m.overlay = files.Queue()
+	case "/deletefile":
+		m.overlay = files.Delete(arg)
+	case "/paste":
+		if arg != "" {
+			m.overlay = "Use /paste to preview a clipboard image."
+			return nil, true
+		}
+		work, err := files.PreparePNG(clipboardImage)
+		if err != nil {
+			m.overlay = err.Error()
+			return nil, true
+		}
+		m.overlay = ""
+		return func() tea.Msg { work(); return fileRead{} }, true
 	case "/send":
 		if strings.HasPrefix(strings.TrimSpace(arg), "--") {
 			m.overlay = commandHelp[cmd]
@@ -63,13 +79,29 @@ func (m *model) fileCommand(files *transfer.Hub, line string) (tea.Cmd, bool) {
 			return m.prepare(files, arg), true
 		}
 	case "/confirm":
+		m.overlay = ""
 		if arg == "" {
-			files.Confirm()
+			if err := files.Confirm(); err != nil {
+				m.overlay = err.Error()
+			}
+		} else if arg == "all" {
+			if err := files.ConfirmAll(); err != nil {
+				m.overlay = err.Error()
+			}
+		} else {
+			m.overlay = "Use /confirm or /confirm all (room members)."
 		}
-		m.overlay = ""
 	case "/cancel":
-		files.Cancel()
 		m.overlay = ""
+		if arg == "" {
+			files.Cancel()
+		} else if n, err := strconv.Atoi(strings.TrimSpace(arg)); err != nil || n < 1 {
+			m.overlay = "Use /cancel N from /queue."
+		} else if err := files.CancelQueued(n); err != nil {
+			m.overlay = err.Error()
+		} else {
+			m.overlay = "Local queue entry cancelled. A relayed copy may still arrive."
+		}
 	case "/accept", "/decline":
 		n, err := strconv.Atoi(strings.TrimSpace(arg))
 		if err != nil || n < 1 {

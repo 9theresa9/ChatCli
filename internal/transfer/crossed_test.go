@@ -18,6 +18,9 @@ func privateHub(t *testing.T) *Hub {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { vault.Close() })
+	if err := vault.Index(nil); err != nil {
+		t.Fatal(err)
+	}
 	h := Archived(dir, vault, false)
 	if err := h.Focus("peer"); err != nil {
 		t.Fatal(err)

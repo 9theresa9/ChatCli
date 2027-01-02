@@ -260,10 +260,16 @@ func (t *Tx) Info(scope string, n int) (Attachment, error) {
 	}
 	return a, nil
 }
+
+var ErrFileDeleted = errors.New("deleted file")
+
 func (t *Tx) File(scope string, n int) (Attachment, []byte, error) {
 	a, e := t.Info(scope, n)
 	if e != nil {
 		return a, nil, e
+	}
+	if a.Name == "" {
+		return a, nil, ErrFileDeleted
 	}
 	b, e := t.Read(a.Ref)
 	if len(b) != a.Size {

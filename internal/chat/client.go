@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"crypto/x509"
 	"fmt"
 	"net"
 	"sync"
@@ -20,7 +19,6 @@ import (
 )
 
 type Config struct {
-	MailboxRoots       *x509.CertPool // nil uses system trust roots
 	Extensions         *extension.Registry
 	Name               string
 	Pass               []byte
@@ -49,14 +47,25 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 			return nil, fmt.Errorf("use a local private IPv4 address")
 		}
 		ip = a.String()
+		if !cfg.Adapter.IsLAN() || !cfg.Adapter.IP.Equal(a) {
+			var ok bool
+			cfg.Adapter, ok = localAdapter(a)
+			if !ok {
+				return nil, fmt.Errorf("select a local private IPv4 adapter")
+			}
+		}
 	}
-	load := identity.Open
+	var b *identity.Book
+	var key crypto.PrivKey
+	var vault *history.Store
+	var err error
 	if cfg.Simulation {
-		load = func(string) (*identity.Book, crypto.PrivKey, error) { return identity.Simulation() }
+		b, key, err = identity.Simulation()
+	} else {
+		vault, b, key, err = openPrivate(dir, cfg.Pass)
 	}
-	b, key, err := load(dir)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open identity or profile")
+		return nil, err
 	}
 	makeTransport := network.NewMailbox
 	if cfg.Simulation {
@@ -64,20 +73,22 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	}
 	transport, err := makeTransport(key)
 	if err != nil {
+		if vault != nil {
+			vault.Close()
+		}
 		return nil, fmt.Errorf("Noise initialization failed")
 	}
 	ln, err := network.Listen(ip, port)
 	if err != nil {
+		if vault != nil {
+			vault.Close()
+		}
 		return nil, fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
 	n := &Client{extensions: cfg.Extensions, dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, background: cfg.Background, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16)}
 
 	if !cfg.Simulation {
-		n.vault, err = openPrivate(dir, n.Self(), cfg.Pass)
-		if err != nil {
-			ln.Close()
-			return nil, err
-		}
+		n.vault = vault
 		n.Files = transfer.Archived(dir, n.vault, false)
 		for id := range n.Snapshot().Friends {
 			if e := n.remember(id, false); e != nil {
@@ -109,7 +120,7 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	}
 	n.ctx, n.cancel = context.WithCancel(context.Background())
 	if n.vault != nil {
-		if e := n.initOffice(key, cfg.MailboxRoots); e != nil {
+		if e := n.initOffice(key); e != nil {
 			n.Close()
 			return nil, e
 		}
@@ -117,6 +128,13 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	if n.radar != nil && n.vault != nil {
 		n.workers.Add(1)
 		go n.reconnect()
+	}
+	if n.vault != nil {
+		fail := func() { n.emit(Event{Kind: Notice, Text: "Auto-delete stopped. Check storage."}) }
+		if expire(n.vault, time.Now(), n.expireRead) != nil {
+			fail()
+		}
+		n.workers.Go(func() { sweepRead(n.ctx, n.vault, n.expireRead, fail) })
 	}
 	n.startAccept(ln, n.lan)
 	if cfg.ContactsOnly {
@@ -252,7 +270,7 @@ func (n *Client) accept(ln net.Listener, lan bool) {
 		}
 		n.mu.Lock()
 		source := c.RemoteAddr().(*net.TCPAddr).IP
-		if n.ctx.Err() != nil || ln != n.ln || (n.guided && (!n.adapter.Accepts(source) || n.wifiPausedLocked())) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
+		if n.ctx.Err() != nil || ln != n.ln || ((lan || n.guided) && (!n.adapter.Accepts(source) || n.wifiPausedLocked())) || !network.Allowed(source, lan) || (n.active != nil && n.vault == nil) {
 			n.mu.Unlock()
 			c.Close()
 			continue
@@ -282,6 +300,9 @@ func (n *Client) Connect(addr string) string {
 			return "Local only. For Wi-Fi use /lan first. Paste the full /ip4/... address"
 		}
 		return "Invalid address. Ask for a fresh /addr (private IPv4 only)"
+	}
+	if host, _, _ := net.SplitHostPort(endpoint); n.lan && !n.adapter.Accepts(net.ParseIP(host)) {
+		return "Choose a peer on the selected Wi-Fi subnet"
 	}
 	if !n.approvedLocked(id.String()) {
 		return "Untrusted. Verify full ID out of band before /trust"
@@ -389,12 +410,20 @@ func (n *Client) SwitchMode(ip string) string {
 	if n.ln.Addr().(*net.TCPAddr).IP.Equal(net.ParseIP(ip)) {
 		return "Already listening on " + ip
 	}
+	var adapter network.Adapter
+	if lan {
+		var ok bool
+		adapter, ok = localAdapter(net.ParseIP(ip))
+		if !ok {
+			return "Cannot find local adapter. Current mode unchanged"
+		}
+	}
 	next, err := network.Listen(ip, n.port)
 	if err != nil {
 		return "Cannot bind. Check local adapter and port. Current mode unchanged"
 	}
 	old := n.ln
-	n.ln, n.lan = next, lan
+	n.ln, n.lan, n.adapter = next, lan, adapter
 	old.Close()
 	n.startAccept(next, lan)
 	return ""
@@ -439,6 +468,12 @@ func (n *Client) Send(line string) string {
 // SendTo targets one device without changing the selected conversation.
 // Only verified private contacts can receive queued messages.
 func (n *Client) SendTo(id, line string) string {
+	if parseChange(line).kind != "" {
+		return "Reserved action header. Use a message command."
+	}
+	return n.sendText(id, line)
+}
+func (n *Client) sendText(id, line string) string {
 	if !textsafe.Printable(line, network.MaxText) {
 		return "Invalid text"
 	}
@@ -502,4 +537,15 @@ func (n *Client) Detach() {
 		n.active = nil
 		n.focus = ""
 	}
+}
+
+// Manual addresses must obey the same subnet boundary as discovery.
+func localAdapter(ip net.IP) (network.Adapter, bool) {
+	adapters, _ := network.Adapters(false) // partial enumeration is sufficient for an exact address
+	for _, a := range adapters {
+		if a.IP.Equal(ip) && a.IsLAN() {
+			return a, true
+		}
+	}
+	return network.Adapter{}, false
 }

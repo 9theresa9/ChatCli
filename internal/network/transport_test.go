@@ -43,7 +43,7 @@ func TestWire(t *testing.T) {
 }
 
 func TestTargets(t *testing.T) {
-	b, _, err := identity.Open(t.TempDir())
+	b, _, err := identity.Simulation()
 	if err != nil {
 		t.Fatal(err)
 	}

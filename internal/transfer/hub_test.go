@@ -119,7 +119,7 @@ func TestInbox(t *testing.T) {
 		t.Fatal(e)
 	}
 	f.Close()
-	if _, _, e = readSource(f.Name()); e == nil {
+	if _, _, e = ReadSource(f.Name()); e == nil {
 		t.Fatal("oversize")
 	}
 	other := t.TempDir()
@@ -133,7 +133,7 @@ func TestInbox(t *testing.T) {
 	if os.Symlink(a, link) != nil {
 		t.Fatal("link")
 	}
-	if _, _, e = readSource(link); e == nil {
+	if _, _, e = ReadSource(link); e == nil {
 		t.Fatal("source symlink")
 	}
 }

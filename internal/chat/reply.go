@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 )
@@ -82,14 +83,17 @@ func (n *Client) Reply(number int, body string) (string, error) {
 	if err != nil {
 		return "", errors.New("Cannot read private history. Check storage.")
 	}
-	if len(rows) != 1 || rows[0].Number != number {
+	if len(rows) != 1 || rows[0].Number != number || rows[0].Recalled {
 		return "", ErrReplyNumber
 	}
 	author := id
 	if rows[0].Sent {
 		author = n.Self()
 	}
-	_, original := SplitQuote(rows[0].Text)
+	original := rows[0].Text
+	if !rows[0].Edited {
+		_, original = SplitQuote(original)
+	}
 	text := quote(number, author, original).String() + " " + body
 	if problem := n.SendTo(id, text); problem != "" {
 		return "", errors.New(problem)
@@ -120,8 +124,16 @@ func (r *Room) Reply(number int, body string) error {
 		}
 	}
 	_, text := splitStamp(p.Text)
-	_, text = SplitQuote(text)
-	_, text = displayBody(text)
+	if err := r.store.View(func(tx *history.Tx) error { return project(tx, "room", roomTarget(p), number, &text, &p.Display) }); err != nil {
+		return r.corrupt()
+	}
+	if p.Deleted || p.Hidden || p.Recalled {
+		return ErrReplyNumber
+	}
+	if !p.Edited {
+		_, text = SplitQuote(text)
+		_, text = displayBody(text)
+	}
 	if err := r.sendLocked(quote(number, p.Author, text).String() + " " + body); err != nil {
 		return errors.New("Reply not saved. Check message length and storage.")
 	}

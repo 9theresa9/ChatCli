@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,6 +45,9 @@ type roomMeta struct {
 	Color    int
 }
 type Post struct {
+	Name                                string `json:"-"`
+	Seen                                bool   `json:"-"`
+	Display                             `json:"-"`
 	Number, Read, Delivered, Recipients int   `json:"-"`
 	At                                  int64 `json:"-"`
 	Group, Author, Text                 string
@@ -146,6 +150,32 @@ func HasRoom(dir string) bool {
 
 // An encrypted group identity never imports or replaces the legacy device.key.
 func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
+	r, e := unlockRoom(dir, pass, create, color)
+	if e != nil {
+		return nil, e
+	}
+	r.Files, e = transfer.RoomHub(dir, r.store)
+	if e != nil {
+		r.Close()
+		return nil, e
+	}
+	r.fileMembers(r.meta.List)
+	r.transport, e = network.New(r.key)
+	if e != nil {
+		r.Close()
+		return nil, e
+	}
+	fail := func() { r.mu.Lock(); r.problem = "Auto-delete stopped. Check storage."; r.mu.Unlock() }
+	if expire(r.store, time.Now(), r.expireRead) != nil {
+		fail()
+	}
+	r.wg.Go(func() { sweepRead(r.ctx, r.store, r.expireRead, fail) })
+	return r, nil
+}
+
+// Offline maintenance authenticates the same roster and index as the live
+// client, without starting transports or expiring messages during a check.
+func unlockRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 	path := filepath.Join(dir, "room.db")
 	r := &Room{peers: make(map[string]net.Conn), colors: make(map[string]int), dialing: make(map[string]bool), slots: make(chan struct{}, 16)}
 	var e error
@@ -205,7 +235,6 @@ func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 	}); e != nil {
 		return nil, e
 	}
-	r.Files = transfer.Archived(dir, r.store, true)
 	r.seq = r.store.LocalSeq()
 	if color >= 1 && color <= 10 && color != r.meta.Color {
 		r.meta.Color = color
@@ -213,14 +242,25 @@ func OpenRoom(dir string, pass []byte, create bool, color int) (*Room, error) {
 			return nil, e
 		}
 	}
-	r.transport, e = network.New(r.key)
-	if e != nil {
-		return nil, e
-	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	ok = true
 	return r, nil
 }
+
+// Publish only the admission epochs from a validated, committed roster.
+func (r *Room) fileMembers(l roster) {
+	if r.Files == nil { // Offline maintenance or initial unlock.
+		return
+	}
+	members := make(map[string]uint64, len(l.Members))
+	for id, member := range l.Members {
+		if id != r.self {
+			members[id] = member.Since
+		}
+	}
+	r.Files.SetRoster(l.Version, l.Members[r.self].Since, members)
+}
+
 func (r *Room) save(l roster) error {
 	if r.damaged {
 		return history.ErrLocked
@@ -239,6 +279,7 @@ func (r *Room) save(l roster) error {
 		return e
 	}
 	r.meta = meta
+	r.fileMembers(l)
 	for id, c := range r.peers {
 		if !l.allows(id, l.Version) {
 			c.Close()
@@ -313,12 +354,40 @@ func (r *Room) record(p Post) error {
 		if e != nil {
 			return r.corrupt()
 		}
+		if prior.Deleted && bytes.Equal(prior.Signature, p.Signature) {
+			return nil
+		}
 		if !bytes.Equal(encoded(prior), encoded(p)) {
 			return denied
 		}
 		return nil
 	}
-	if e = r.store.AppendBatch([]history.Entry{{Author: p.Author, Seq: p.Seq, Self: p.Author == r.self, Data: encoded(p), OnAppend: func(tx *history.Tx) error { return r.track(tx, p) }}}); e != nil {
+	_, body := splitStamp(p.Text)
+	c := parseChange(body)
+	var muted bool
+	var state changes
+	if e := r.store.View(func(tx *history.Tx) error { _, err := tx.Get(changeKey("room", roomTarget(p)), &state); return err }); e != nil {
+		return r.corrupt()
+	}
+	if state.Deleted {
+		p.Text = ""
+		c = change{}
+	}
+	number := r.store.Count() + 1
+	if e = r.store.AppendBatch([]history.Entry{{Author: p.Author, Seq: p.Seq, Self: p.Author == r.self, Data: encoded(p), OnAppend: func(tx *history.Tx) error {
+		if _, err := tx.Get("muted", &muted); err != nil {
+			return err
+		}
+		if err := applyChange(tx, "room", p.Author, c); err != nil {
+			return err
+		}
+		if !c.hidden() && p.Author != r.self && !state.Deleted && !state.Recalled {
+			if err := appendUnread(tx, roomTarget(p), number); err != nil {
+				return err
+			}
+		}
+		return r.track(tx, p)
+	}}}); e != nil {
 		if errors.Is(e, history.ErrLocked) {
 			return r.corrupt()
 		}
@@ -326,7 +395,12 @@ func (r *Room) record(p Post) error {
 		return e
 	}
 	r.seq = r.store.LocalSeq()
-	r.extensions.Publish(r.ctx, extension.Message{ID: l.Group, Room: true, Outgoing: p.Author == r.self, At: time.Now()})
+	if c.hidden() || state.Deleted || state.Recalled {
+		r.window = nil
+		return nil
+	}
+	muted = muted && !strings.Contains(body, "@"+r.self)
+	r.extensions.Publish(r.ctx, extension.Message{Muted: muted, ID: l.Group, Room: true, Outgoing: p.Author == r.self, At: time.Now()})
 	return nil
 }
 func (r *Room) corrupt() error {
@@ -341,8 +415,14 @@ func (r *Room) corrupt() error {
 func (r *Room) decode(raw []byte) (Post, error) {
 	var p Post
 	list := r.meta.List
-	if json.Unmarshal(raw, &p) != nil || p.Group != list.Group || !list.allows(r.self, p.Version) || !p.valid() {
+	if json.Unmarshal(raw, &p) != nil || p.Group != list.Group || !list.allows(r.self, p.Version) || p.Text != "" && !p.valid() {
 		return Post{}, history.ErrLocked
+	}
+	if p.Text == "" {
+		if len(p.Signature) != 64 || !validID(p.Author) {
+			return Post{}, history.ErrLocked
+		}
+		p.Deleted = true
 	}
 	return p, nil
 }

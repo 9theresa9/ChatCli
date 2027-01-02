@@ -36,23 +36,27 @@ Open `/chats` and choose a saved contact even when they're offline. ChatCli save
 | Status | What it means |
 | --- | --- |
 | Pending | Your device saved the message. The recipient has not confirmed delivery. |
-| Queued | The optional mailbox reported saving the encrypted message. The recipient has not yet confirmed it. |
+| Queued | Your authorized Wi-Fi helper reported saving the sealed message. The recipient has not yet confirmed it. |
 | Delivered | The recipient's device confirmed that it saved the message. |
-| Read | The recipient explicitly marked the message as read, for example with `/read 12` for message 12. |
+| Read | The receiving client reported displaying the message or its user chose `/read 12`. |
 
-Background delivery never marks a message as read. Older clients may not send receipts.
+The interactive transcript marks fully displayed incoming rows read. Hidden or partial rows, search results, previews, detached sessions and line mode do not automatically send read receipts. A terminal reporting loss of focus pauses this behavior. Terminals without focus reporting cannot tell whether you are looking at the screen. Use `/read N` for explicit acknowledgement. Use `/readers N` on a sent message to see its status or the room members who have or have not acknowledged reading it.
 
-**Direct delivery is the default.** No account or server is required. If your computer shuts down while a message is pending, delivery waits until both devices reconnect. The optional [self-hosted encrypted mailbox](docs/mailbox.md) is off by default. ChatCli provides no hosted service. Only when both devices opt in and a message shows **Queued** can the recipient retrieve it while your computer is off, for up to seven days.
+### Offline delivery on Wi-Fi
 
-### Offline delivery across networks
+**ChatCli uses the local network only.** Select the trusted Wi-Fi adapter on the same IPv4 subnet. A subnet check cannot identify the underlying medium, so avoid VPNs and virtual adapters. No remote mailbox, account or server process is required. Without a helper, an encrypted local queue waits until both computers are online again.
 
-Run `chatcli-mailbox` on a machine reachable by both devices over HTTPS. The [deployment guide](docs/mailbox.md) covers certificates, SPKI pins, device pairs and storage. The server needs its own TLS key and the two public device IDs from `/mailbox id`. Never give it a chat key or history passphrase.
+For different online hours, pair and verify A, B and a third ChatCli computer H with each other. Each uses `/relay id` to display its full ID. H authorizes the pair with `/relay allow ID_A ID_B`. A and B each open their direct conversation and type `/relay via ID_H`. Wait until both report **Relay enabled** with `/relay`. Only subsequent messages qualify.
 
-1. Pair directly, verify fingerprints and open the private conversation on both devices.
-2. On **both** devices enter `/mailbox on https://mail.example.org:8443 sha256/PIN`. Replace the origin and the entire pin with the administrator's verified values. The pin is optional and adds to normal certificate and hostname verification.
-3. Check `/mailbox` on each device for **Mailbox enabled** before disconnecting. After that, the clients can be on different networks and online at different times. Wait for **Queued** before powering down the sender. Unlock the recipient within seven days while the relay is available.
+A can power down after **Queued**. B can collect from H later within seven days. H must be unlocked and reachable separately by each party. H sees relationships, sizes and timing, and can drop data. Only the endpoints can read sealed messages. Use `/relay off` to stop or `/relay deny ID_A ID_B` on H to revoke and clear the pair. See [limits and trust model](docs/mailbox.md).
 
-Use `/mailbox off` on both devices to revoke consent. The relay can see authorized device relationships, timing and sizes. It cannot decrypt chat content. Group rooms and local test mode do not use the relay.
+### Managing conversations
+
+- `/pin on|off`, `/mute on|off`, `/unread` and `/diag` manage the selected chat. In rooms, `/mention N text` uses the member number from `/members` and bypasses mute if notifications are on. Room unread counts start with new arrivals.
+- `/edit N text` and `/recall N` change your own post. Actions travel as authenticated messages. Recalls hide the post on updated clients once received. They cannot erase prior copies, quotes, backups or screen output. Upgrade all participants, as earlier versions may display raw actions. Local numbers stay stable and can have gaps.
+- `/react N 👍` sets your reaction, `/react N -` removes it. `/thread N text` adds a reply and `/thread N` shows recent replies. `/star N`, `/unstar N` and `/stars [end]` manage local favorites. Thread and favorite views cover 100 local records at a time.
+- **Deletion** removes a message with `/delete N confirm` or all text in this conversation with `/delete all confirm`. Repeat per conversation. Deletion clears local pending items and syncs to your linked computers. Recipients retain their own copies. In-flight deliveries may finish. Stable IDs remain for replay protection and encrypted blocks can remain on disk. `/burn 60` schedules deletion of newly read incoming messages after 60 seconds, including on next unlock if closed. Use `/burn 0` to stop scheduling new expirations.
+- **Own computers only**. Verify each pair directly. On both sides use `/device id`, then `/device link OTHER_FULL_ID confirm`. This authorizes access to **all private text history** and deletion. Each device keeps independent keys. `/mirror [end]` shows 20 synchronized private copies, and `/mirror N delete confirm` queues removal back to the source, which propagates it to its other linked devices. Each pair needs direct contact. Files and device keys are excluded. In a room, admit each computer separately, then repeat with the room-specific IDs to synchronize deletions. Membership still gates history. `/device unlink ID` stops future sync and keeps existing copies.
 
 ## Search and reply
 
@@ -85,8 +89,8 @@ Running `chatcli` starts the background process if needed and opens one interact
 | --- | --- |
 | `chatcli start` | Start the background process without opening a window. A fresh session starts locked. |
 | `chatcli status` | Check whether ChatCli is running and private chat is unlocked. |
-| Close the terminal or VS Code, use `/quit`, or press Ctrl+C | Detach the interface. Unlocked private chats keep running. Group rooms and local tests close. |
-| `/lock` in private chat or on the home screen | Disconnect private chats and close their database. Leave the background process running. |
+| Close the terminal or VS Code, use `/quit`, or press Ctrl+C | Detach the interface. Unlocked private chats keep running. Rooms with `/background on` stay online. Other rooms and local tests close. |
+| `/lock` in private chat or on the home screen | Lock private chats and background rooms. Leave the background process running. |
 | `chatcli stop` in a shell | Close the interface, wait for the database to close, and stop the background process. |
 
 ChatCli installs no system service and does not start at boot. Sleep, shutdown, network loss, or system policies that terminate background processes can interrupt delivery.
@@ -101,7 +105,7 @@ Use `/notify` at home or in a chat to see the current mode. Settings last for th
 - `/notify desktop` works even after detaching while private chat is unlocked. Linux needs a desktop session and a trusted system installation of `notify-send`. Windows uses the system notification sound.
 - `/notify off` silences alerts.
 
-New incoming texts, including newly synced room posts and mailbox messages, can trigger one alert every five seconds across all chats. Sent messages, duplicates, receipts and file offers stay silent. The Linux notice says only **ChatCli · New message**. Alerts reveal arrival timing to people nearby and may appear in OS notification history. Delivery is best effort and never marks messages read.
+New incoming texts, including newly synced room posts and relayed messages, can trigger one alert every five seconds across all chats. Sent messages, duplicates, receipts and file offers stay silent. The Linux notice says only **ChatCli · New message**. Alerts reveal arrival timing to people nearby and may appear in OS notification history. Delivery is best effort and never marks messages read.
 
 ## Group rooms
 
@@ -109,7 +113,7 @@ At home or in an open room, use `/rooms` to list saved slot numbers and `/room N
 
 - `/room` opens slot 1, including any existing single-room archive. Slot numbers are local. Friends can choose different numbers.
 - An unused slot offers **Create a room** and **Join a room** after passphrase confirmation. Each slot has its own device keys and encrypted history. Verify fingerprints separately for each room.
-- Switching slots locks the previous room and stops its network connections before the next unlock. `/leave` locks the room and returns home. It keeps the local archive and membership. Only the owner can remove a device from the signed member list using `/members` and the member number.
+- Switching slots locks the previous room by default. In desktop mode, use `/background on` in an online room to keep it syncing after `/home`, a switch or detach. Use `/background off` to restore the default. A new terminal needs the room passphrase again. `/leave` locks the room and returns home. It keeps the local archive and membership. Only the owner can remove a device from the signed member list using `/members` and the member number.
 
 | Create or join | Find each other | Verify |
 | --- | --- | --- |
@@ -118,7 +122,7 @@ At home or in an open room, use `/rooms` to list saved slot numbers and `/room N
 
 Use `/members` to see who's online. The owner can remove members. Authorized members can chat while the owner is offline. New members can sync messages sent after they joined. Catch-up requires an authorized device that still has the messages. Removal may take time to reach disconnected devices and cannot erase copies they already received.
 
-Press **PgUp** or **PgDn** to browse history. Use `/tail -n 50` for recent messages, `/history 0` to hide earlier messages, or `/history --all` to browse everything in pages. These choices never delete records. Press Esc at the latest messages to lock the room. Reopen it with `/room N` and choose how much history to display.
+Press **PgUp** or **PgDn** to browse history. Use `/tail -n 50` for recent messages, `/history 0` to hide earlier messages, or `/history --all` to browse everything in pages. These choices never delete records. Use `/leave` to lock the room. Reopen it with `/room N` and choose how much history to display.
 
 ## Photos and files
 
@@ -127,9 +131,15 @@ Press **PgUp** or **PgDn** to browse history. Use `/tail -n 50` for recent messa
 3. The recipient chooses `/accept 1` or `/decline 1` using the invitation number shown. Use `/cancel` to cancel a transfer.
 4. Browse saved items with `/files`. Preview a supported image with `/view 2`. **`/export 2` creates a plaintext copy** under `Exports`.
 
-Files must be 1 byte to 8 MiB. Private chat can queue one attachment per contact. When both devices reconnect with queued files, answer the first invitation to let the other transfer proceed. Update both devices for this behavior. Room transfers go only to online members who accept. Resend interrupted room transfers manually. PNG, JPEG, and GIF files must decode successfully and fit within 8,192 pixels per side and 8 million pixels total. GIF previews show the first frame.
+Files must be 1 byte to 8 MiB. Private chat can queue 16 files per contact and resume interrupted direct transfers after fresh acceptance. Room `/confirm` targets online members. `/confirm all` queues for the current signed roster. Each recipient must reconnect directly to the sender and accept. Use `/queue`, `/cancel N`, `/deletefile N confirm` or `/deletefile all confirm`. File deletion affects this computer only. PNG, JPEG, and GIF files must decode successfully and fit within 8,192 pixels per side and 8 million pixels total. GIF previews show the first frame.
+
+Use `/paste` to preview a clipboard image or `chatcli send ID_OR_ALIAS PATH` in a terminal to queue a file with confirmation while the store is closed. Share code with `/code LANG text` or `/codefile LANG ABSOLUTE_PATH`, then `/codeconfirm` or `/codecancel` for files. Inline code, emphasis and strikethrough markers get local coloring. `/copy N` puts plaintext on the system clipboard. See [attachments and code](docs/files.md).
+
+`/bot stats` counts session events. On Linux, configure a trusted local llama-completion and GGUF model for `/ai summary confirm` or `/ai todos confirm`. Each confirmed request shares up to 20 recent messages with that local process. See [local assistant](docs/assistant.md).
 
 ## Privacy and backups
+
+Use `/autolock 15` for a 15-minute idle lock in this process, including detached time. It defaults to off. Stop ChatCli before `chatcli check [room N]`, `chatcli passwd [room N]`, `chatcli backup FILE` or `chatcli -dir NEW_DIRECTORY restore FILE`. Private signing keys move into the encrypted store upon unlock. Keep copies of old data protected and never run a restored identity alongside the original. See [backup, restore and key storage](docs/security.md).
 
 - Use a long, unique passphrase of at least eight characters. **Lost passphrases cannot be recovered.** Private chats and rooms use separate identities and encrypted local archives.
 - Wi-Fi discovery advertises your public device ID, color, and connection port. Your chosen name travels with messages. Names and colors can be copied. Verify identities by fingerprint.
@@ -148,7 +158,7 @@ To build from source with Go 1.26 or later, run `go build -trimpath -buildvcs=fa
 
 ## Building and extending ChatCli
 
-The **Release** workflow builds the client and `chatcli-mailbox` with CGO disabled for Linux and Windows on amd64 and arm64. Manual runs upload a `chatcli` workflow artifact. Pushing a `v*` tag also publishes the eight binaries and `SHA256SUMS.txt` to GitHub Releases. Verify the downloads with `sha256sum -c SHA256SUMS.txt` in the directory containing all eight binaries. On Windows, compare `Get-FileHash .\chatcli-windows-amd64.exe -Algorithm SHA256` with its entry. On Linux, make the selected binary executable with `chmod +x`.
+The **Release** workflow builds the client with CGO disabled for Linux and Windows on amd64 and arm64. Manual runs upload a `chatcli` workflow artifact. Pushing a `v*` tag also publishes the four binaries and `SHA256SUMS.txt` to GitHub Releases. Verify the downloads with `sha256sum -c SHA256SUMS.txt` in the directory containing all four binaries. On Windows, compare `Get-FileHash .\chatcli-windows-amd64.exe -Algorithm SHA256` with its entry. On Linux, make the selected binary executable with `chmod +x`.
 
 For trusted, compiled-in extensions, create one [extension.Registry](internal/extension/registry.go) per session and set `ui.Options.Extensions` in `main.go` before dispatch to foreground or background mode. Check registration errors at startup.
 

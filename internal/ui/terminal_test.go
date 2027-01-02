@@ -6,6 +6,7 @@ import (
 	"github.com/9theresa9/ChatCli/internal/chat"
 	"github.com/9theresa9/ChatCli/internal/identity"
 	"github.com/9theresa9/ChatCli/internal/network"
+	"github.com/libp2p/go-libp2p/core/peer"
 	"net"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ func TestBookAndUI(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 11; i++ {
-		other, _, err := identity.Open(t.TempDir())
+		other, _, err := identity.Simulation()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +47,11 @@ func TestBookAndUI(t *testing.T) {
 		}
 	}
 	wg.Wait()
-	saved, _, err := identity.Open(dir)
+	self, err := peer.Decode(n.Self())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := identity.Open(dir, self)
 	if err != nil || saved.Snapshot().Color != 8 || len(saved.Snapshot().Friends) != 10 || saved.Self.String() != n.Self() {
 		t.Fatal("persistence")
 	}

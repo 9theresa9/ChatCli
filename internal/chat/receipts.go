@@ -3,7 +3,6 @@ package chat
 import (
 	"crypto/sha256"
 	"fmt"
-
 	"time"
 
 	"github.com/9theresa9/ChatCli/internal/history"
@@ -75,24 +74,36 @@ func (r *Room) MarkRead(number int) bool {
 		return false
 	}
 	l := r.meta.List
-	if p.Author == r.self || !l.allows(p.Author, p.Version) || !l.allows(r.self, p.Version) {
+	if p.Deleted || p.Author == r.self || !l.allows(r.self, p.Version) {
 		return false
 	}
-	at, _ := splitStamp(p.Text)
-	if at == 0 {
+	if err := r.displayPost(&p, number); err != nil || p.Hidden || p.Recalled || p.Deleted {
 		return false
 	}
-	return r.store.Update(func(tx *history.Tx) error {
+	ok := r.store.Update(func(tx *history.Tx) error {
 		key := "read/" + token(p)
 		var done bool
 		if _, e := tx.Get(key, &done); e != nil || done {
 			return e
 		}
-		if e := r.enqueue(tx, p, true); e != nil {
+		if e := dropUnread(tx, roomTarget(p)); e != nil {
+			return e
+		}
+		// Legacy posts and departed authors have no live receipt route.
+		if p.At != 0 && l.allows(p.Author, p.Version) {
+			if e := r.enqueue(tx, p, true); e != nil {
+				return e
+			}
+		}
+		if e := schedule(tx, "room", number); e != nil {
 			return e
 		}
 		return tx.Put(key, true)
 	}) == nil
+	if i := number - 1 - r.windowStart; ok && i >= 0 && i < len(r.window) {
+		r.window[i].Seen = true
+	}
+	return ok
 }
 func frontReceipt(tx *history.Tx, key string) (queue, *receipt, error) {
 	var q queue
@@ -168,8 +179,12 @@ func (r *Room) applyReceipts(id string, pg roomPage) error {
 }
 func (r *Room) decorate(p *Post, pos int) error {
 	p.Number = pos
-	p.At, p.Text = splitStamp(p.Text)
-	_, p.Text = displayPost(p.Text)
+	if e := r.displayPost(p, pos); e != nil {
+		return e
+	}
+	if !p.Hidden && !p.Deleted && p.Author != r.self {
+		return r.store.View(func(tx *history.Tx) error { _, e := tx.Get("read/"+token(*p), &p.Seen); return e })
+	}
 	if p.At == 0 || p.Author != r.self {
 		return nil
 	}

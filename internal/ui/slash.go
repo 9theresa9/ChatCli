@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -11,19 +12,20 @@ import (
 type actionItem struct{ name, description string }
 
 var homeActions = []actionItem{
-	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Open or create slot N"}, {"/rooms", "List saved rooms"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/chats", "Saved contacts"}, {"/lock", "Lock private chats"}, {"/notify", notifyHelp}, {"/quit", "Quit ChatCli"},
+	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Open or create slot N"}, {"/rooms", "List saved rooms"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/chats", "Saved contacts"}, {"/lock", "Lock private chats"}, {"/notify", notifyHelp}, {"/autolock", "Idle minutes or 0 to turn off"}, {"/quit", "Quit ChatCli"},
 }
-var chatActions = []actionItem{{"/send", "Send a file or picture"}, {"/reply", "Quote N and send a message"}, {"/search", "Search local history"}, {"/notify", notifyHelp}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/files", "Browse saved files"}, {"/view", "Preview image N"}, {"/export", "Export plaintext copy N"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
+var chatActions = []actionItem{{"/paste", "Clipboard image preview"}, {"/queue", "Queued files"}, {"/deletefile", "N or all, then confirm"}, {"/send", "Send a file or picture"}, {"/reply", "Quote N and send a message"}, {"/search", "Search local history"}, {"/notify", notifyHelp}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/files", "Browse saved files"}, {"/view", "Preview image N"}, {"/export", "Export plaintext copy N"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
 var advancedActions = append([]actionItem{
 	{"/status", "Connection status"}, {"/friends", "List friends"}, {"/addr", "Show address"}, {"/color", "Change color"}, {"/lan", "Choose adapter"}, {"/local", "Listen locally"}, {"/connect", "Connect to address"}, {"/disconnect", "Disconnect"}, {"/trust", "Trust a verified peer"}, {"/forget", "Remove friend"},
 }, chatActions...)
 
 func (u *roomUI) actions() []actionItem {
-	items := []actionItem{{"/rooms", "List saved rooms"}, {"/room", "Switch to slot N"}, {"/leave", "Lock room and go home"}, {"/members", "List members"}, {"/history", "Browse or set count"}, {"/tail", "Show last N with -n"}, {"/latest", "Jump to latest"}, {"/read", "Mark received #N read"}}
+	items := []actionItem{{"/rooms", "List saved rooms"}, {"/room", "Switch to slot N"}, {"/leave", "Lock room and go home"}, {"/members", "List members"}, {"/history", "Browse or set count"}, {"/tail", "Show last N with -n"}, {"/latest", "Jump to latest"}, {"/unread", "Jump to first unread"}, {"/read", "Mark received #N read"}}
 	if u.started && u.snapshot.Self == u.snapshot.Owner {
 		items = append(items, actionItem{"/invite", "Invite someone"})
 	}
-	return u.editor.withCustom(append(items, chatActions...))
+	items = append(items, actionItem{"/background", "on | off · stay online after /home"}, actionItem{"/mention", "Member number and message"})
+	return u.editor.withCustom(append(append(items, chatActions...), sharedActions...))
 }
 func (m *model) withCustom(items []actionItem) []actionItem {
 	items = items[:len(items):len(items)]
@@ -41,7 +43,8 @@ func (m *model) actions() []actionItem {
 		if m.easy == nil {
 			base = advancedActions
 		}
-		return m.withCustom(append([]actionItem{{"/lock", "Lock private chats"}, {"/chats", "List or select with N"}, {"/mailbox", "id | on https://host [sha256/PIN] | off"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...))
+		base = append(slices.Clone(base), sharedActions...)
+		return m.withCustom(append([]actionItem{{"/mirror", "[end] | N delete confirm"}, {"/unread", "Jump to first unread"}, {"/lock", "Lock private chats"}, {"/chats", "List or select with N"}, {"/relay", "id | via HELPER_ID | allow A B | off"}, {"/read", "Mark received #N read"}, {"/history", "Show recent messages"}, {"/earlier", "Show page ending at N"}}, base...))
 	}
 	if m.easy == nil {
 		return m.withCustom(advancedActions)

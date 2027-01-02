@@ -6,8 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/9theresa9/ChatCli/internal/extension"
@@ -33,12 +32,18 @@ type directMessage struct {
 	At             int64
 }
 type directRef struct {
+	Deleted bool
+	ID      string `json:",omitempty"`
+
 	Until int64 `json:",omitempty"`
 	Ref   history.Ref
 	Sent  bool
 	State string
 }
 type directLog struct {
+	Pinned, Muted bool
+	FirstUnread   int
+
 	Out, Reads    queue
 	Count, Unread int
 	Updated       int64
@@ -46,6 +51,7 @@ type directLog struct {
 	Verified      bool
 }
 type DirectRow struct {
+	Display
 	directMessage
 	QueuedUntil int64
 	Number      int
@@ -53,36 +59,16 @@ type DirectRow struct {
 	State       string
 }
 
-func randomID() string { var id [16]byte; rand.Read(id[:]); return hex.EncodeToString(id[:]) }
-func openPrivate(dir, self string, pass []byte) (*history.Store, error) {
-	path := filepath.Join(dir, "private.db")
-	var s *history.Store
-	var e error
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		s, e = history.Create(path, pass, []byte(self))
-	} else {
-		var meta []byte
-		s, meta, e = history.Unlock(path, pass, nil)
-		if e == nil && string(meta) != self {
-			s.Close()
-			return nil, errors.New("Private history belongs to another device")
-		}
-	}
-	if e != nil {
-		return nil, e
-	}
-	if e = s.Index(nil); e != nil {
-		s.Close()
-		return nil, e
-	}
-	return s, nil
-}
+func randomID() string                     { var id [16]byte; rand.Read(id[:]); return hex.EncodeToString(id[:]) }
 func privateKey(id string, pos int) string { return fmt.Sprintf("private/%s/%d", id, pos) }
 func readDirect(tx *history.Tx, id string, pos int) (DirectRow, error) {
 	var ref directRef
 	ok, e := tx.Get(privateKey(id, pos), &ref)
 	if e != nil || !ok {
 		return DirectRow{}, history.ErrLocked
+	}
+	if ref.Deleted {
+		return DirectRow{Display: Display{Deleted: true}, Number: pos, Sent: ref.Sent, directMessage: directMessage{ID: ref.ID}}, nil
 	}
 	raw, e := tx.Read(ref.Ref)
 	if e != nil {
@@ -119,7 +105,12 @@ func (n *Client) directHistory(id string, end, limit int) ([]DirectRow, error) {
 			if e != nil {
 				return e
 			}
-			rows = append(rows, row)
+			if e = n.displayDirect(tx, id, &row); e != nil {
+				return e
+			}
+			if !row.Hidden && !row.Deleted {
+				rows = append(rows, row)
+			}
 		}
 		return nil
 	})
@@ -139,6 +130,13 @@ func (n *Client) persist(id string, m directMessage, sent, pending bool) (bool, 
 	}
 	_, trusted := n.Snapshot().Friends[id]
 	fresh := false
+	muted := false
+	silent := false
+	actor := id
+	if sent {
+		actor = n.Self()
+	}
+	c := parseChange(m.Text)
 	e := n.vault.Update(func(tx *history.Tx) error {
 		var log directLog
 		if _, e := tx.Get("log/"+id, &log); e != nil {
@@ -153,7 +151,7 @@ func (n *Client) persist(id string, m directMessage, sent, pending bool) (bool, 
 			return e
 		} else if ok {
 			row, e := readDirect(tx, id, prior)
-			if e != nil || row.directMessage != m || row.Sent != sent {
+			if e != nil || !row.Deleted && row.directMessage != m || row.Sent != sent {
 				return denied
 			}
 			return nil
@@ -163,9 +161,27 @@ func (n *Client) persist(id string, m directMessage, sent, pending bool) (bool, 
 		if pending && (!trusted || !log.Verified) || !sent && m.At > 0 && !log.Verified {
 			return denied
 		}
+		muted = log.Muted
+		if e := applyChange(tx, id, actor, c); e != nil {
+			return e
+		}
 		state := ""
 		if !sent {
-			log.Unread++
+			var current changes
+			if _, err := tx.Get(changeKey(id, actor+"/"+m.ID), &current); err != nil {
+				return err
+			}
+			if current.Recalled {
+				state = "Recalled"
+				silent = true
+			} else if c.hidden() {
+				state = "Read"
+			} else {
+				if log.Unread == 0 {
+					log.FirstUnread = log.Count
+				}
+				log.Unread++
+			}
 			if m.At == 0 {
 				log.Name = m.Name
 			}
@@ -187,12 +203,49 @@ func (n *Client) persist(id string, m directMessage, sent, pending bool) (bool, 
 		if e = tx.Put(tag, log.Count); e != nil {
 			return e
 		}
+		if e = recordCopy(tx, id, log.Count); e != nil {
+			return e
+		}
+		if c.hidden() {
+			author, target, _ := strings.Cut(c.target, "/")
+			tag := "in/" + id + "/"
+			if author == n.Self() {
+				tag = "sent/" + id + "/"
+			}
+			var parent int
+			if ok, e := tx.Get(tag+target, &parent); e != nil {
+				return e
+			} else if ok {
+				if c.kind == "recall" && actor == author && !sent {
+					var state changes
+					if _, err := tx.Get(changeKey(id, c.target), &state); err != nil {
+						return err
+					}
+					var ref directRef
+					if ok, err := tx.Get(privateKey(id, parent), &ref); !ok || err != nil {
+						return history.ErrLocked
+					}
+					if state.Recalled && !ref.Deleted && ref.State == "" {
+						ref.State = "Recalled"
+						if err := consumeUnread(tx, id, &log, parent, ref); err != nil {
+							return err
+						}
+					}
+				}
+				if e = recordCopy(tx, id, parent); e != nil {
+					return e
+				}
+			}
+		}
 		fresh = true
 		return tx.Put("log/"+id, log)
 	})
 	if e == nil && fresh {
 		n.revision.Add(1)
-		n.extensions.Publish(n.ctx, extension.Message{ID: id, Outgoing: sent, At: time.Now()})
+		if c.hidden() || silent {
+			return false, nil
+		}
+		n.extensions.Publish(n.ctx, extension.Message{Muted: muted, ID: id, Outgoing: sent, At: time.Now()})
 	}
 	return fresh, e
 }

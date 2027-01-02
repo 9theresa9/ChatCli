@@ -3,12 +3,22 @@ package identity
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
+func newDevice(t *testing.T) *Book {
+	t.Helper()
+	b, _, err := Simulation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func TestLegacyProfileAndSnapshot(t *testing.T) {
 	dir := t.TempDir()
-	b, _, err := Open(dir)
+	b, err := Open(dir, newDevice(t).Self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -16,7 +26,7 @@ func TestLegacyProfileAndSnapshot(t *testing.T) {
 	if err = os.WriteFile(path, []byte(`{"Color":8,"Friends":{}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	restored, _, err := Open(dir)
+	restored, err := Open(dir, b.Self)
 	if err != nil || restored.Self != b.Self || restored.Snapshot().Color != 8 {
 		t.Fatal("could not restore existing device")
 	}
@@ -28,13 +38,13 @@ func TestLegacyProfileAndSnapshot(t *testing.T) {
 	if err = os.WriteFile(path, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = Open(dir); err == nil {
+	if _, err = Open(dir, b.Self); err == nil {
 		t.Fatal("silently reset malformed profile")
 	}
 }
 
 func TestSaveOwnsFriends(t *testing.T) {
-	disk, _, err := Open(t.TempDir())
+	disk, err := Open(t.TempDir(), newDevice(t).Self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +72,7 @@ func TestSaveOwnsFriends(t *testing.T) {
 
 func TestConcurrentSaveMatchesDisk(t *testing.T) {
 	dir := t.TempDir()
-	b, _, err := Open(dir)
+	b, err := Open(dir, newDevice(t).Self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +89,7 @@ func TestConcurrentSaveMatchesDisk(t *testing.T) {
 	if !first || !second {
 		t.Fatal("concurrent save failed")
 	}
-	reopened, _, err := Open(dir)
+	reopened, err := Open(dir, b.Self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +100,7 @@ func TestConcurrentSaveMatchesDisk(t *testing.T) {
 
 func TestSaveFailureKeepsSnapshot(t *testing.T) {
 	dir := t.TempDir()
-	b, _, err := Open(dir)
+	b, err := Open(dir, newDevice(t).Self)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,5 +111,16 @@ func TestSaveFailureKeepsSnapshot(t *testing.T) {
 	p.Color = 2
 	if b.Save(p) || b.Snapshot().Color != 1 {
 		t.Fatal("published profile after failed rename")
+	}
+}
+
+func TestProfileSizeLimit(t *testing.T) {
+	dir := t.TempDir()
+	raw := append([]byte(`{"Color":1,"Friends":{}}`), []byte(strings.Repeat(" ", 65536))...)
+	if err := os.WriteFile(filepath.Join(dir, "profile.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, newDevice(t).Self); err == nil {
+		t.Fatal("read oversized profile")
 	}
 }

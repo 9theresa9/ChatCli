@@ -48,7 +48,7 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 			return fmt.Errorf("invalid hosting expiry or completed offer")
 		}
 		err := h.vault.Update(func(t *history.Tx) error {
-			return t.Put("offer/"+h.scope, queuedFile{j.offer, j.number, j.created, expiry})
+			return t.Put("offer/"+h.scope, outbox{queuedFile{j.offer, j.number, j.created, expiry}, h.waiting})
 		})
 		if err == nil {
 			j.hosted = expiry
@@ -69,14 +69,9 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 		}
 		delete(j.peers, l)
 	}
-	if err := h.clearOffer(j); err != nil {
+	if err := h.advance(j); err != nil {
 		return err
 	}
-	if j != h.active {
-		h.active.parked = nil
-		return nil
-	}
-	h.active = nil
 	h.note = "File: " + state
 	return nil
 }
@@ -96,7 +91,7 @@ func (h *Hub) resumeDirect(l *Link) {
 	s := &stream{last: time.Now()}
 	j.peers[l] = s
 	if j.confirmed {
-		j.accept(l, s)
+		h.accept(j, l, s)
 	}
 }
 

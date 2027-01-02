@@ -599,7 +599,7 @@ func TestMailboxReadBoundary(t *testing.T) {
 		}
 	}
 	rows := a.Recent(2)
-	var cursor uint64
+	var cursor relayCursor
 	_, read, err := a.outgoing(id, 1, &cursor)
 	checkRoom(t, err)
 	if read.id != rows[1].ID {

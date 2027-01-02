@@ -2,14 +2,16 @@ package ui
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/9theresa9/ChatCli/internal/chat"
 )
 
-const roomHelp = "/rooms lists saved slots. /room N opens or sets up slot 1-99. /leave locks this room."
+const roomHelp = "/rooms lists saved slots. /room N opens or sets up slot 1-99. /unread jumps to first unread. /leave locks this room."
 
 func roomNumber(line string) (int, bool) {
 	f := strings.Fields(line)
@@ -23,7 +25,7 @@ func roomNumber(line string) (int, bool) {
 	return int(n), err == nil && n > 0 && n <= chat.MaxRoomSlot
 }
 
-func roomList(dir string) string {
+func roomList(dir string, owner *Session, active *roomUI) string {
 	slots, err := chat.RoomSlots(dir)
 	if err != nil {
 		return "Cannot list rooms. Check storage and permissions."
@@ -31,7 +33,77 @@ func roomList(dir string) string {
 	if len(slots) == 0 {
 		return "No saved rooms. Use /room 1 to create or join."
 	}
-	return fmt.Sprintf("Saved rooms %v. Use /room N to open or set up a slot.", slots)
+	type entry struct {
+		slot int
+		chat.Conversation
+	}
+	var rows []entry
+	var locked []int
+	for _, slot := range slots {
+		var r *chat.Room
+		if active != nil && slot == max(1, active.slot) {
+			r = active.room
+		} else if owner != nil && owner.roomAccess[slot] {
+			r = owner.rooms[slot]
+		}
+		if r == nil {
+			locked = append(locked, slot)
+			continue
+		}
+		summary, err := r.Summary()
+		if err != nil {
+			return "Cannot read room summary. Check storage and permissions."
+		}
+		rows = append(rows, entry{slot, summary})
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Pinned != rows[j].Pinned {
+			return rows[i].Pinned
+		}
+		return rows[i].Updated > rows[j].Updated
+	})
+	var out strings.Builder
+	out.WriteString("Saved rooms · /room N to open")
+	for _, row := range rows {
+		fmt.Fprintf(&out, "\n[%d] %s", row.slot, row.Name)
+		if row.Pinned {
+			out.WriteString(" · pinned")
+		}
+		if row.Muted {
+			out.WriteString(" · muted")
+		}
+		fmt.Fprintf(&out, " · %d unread", row.Unread)
+		if row.Updated != 0 {
+			out.WriteString(" · " + time.UnixMilli(row.Updated).Format("01-02 15:04"))
+		}
+		if row.Preview != "" {
+			out.WriteString(" · " + row.Preview)
+		}
+	}
+	if len(locked) > 0 {
+		fmt.Fprintf(&out, "\nUnlock to preview %v", locked)
+	}
+	return out.String()
+}
+
+// Place the first unread at the bottom of the history window, even if the
+// previous restore filter hid that page. Actual rendering controls receipts.
+func (u *roomUI) jumpUnread() {
+	summary, err := u.room.Summary()
+	u.editor.overlay = ""
+	u.note = ""
+	if err != nil {
+		u.note = "Cannot read room history. Check storage."
+		return
+	}
+	if summary.FirstUnread == 0 {
+		u.note = "No unread messages."
+		return
+	}
+	u.end = summary.FirstUnread
+	u.first = min(u.first, u.end-1)
+	u.offset = 0
+	u.refresh()
 }
 
 // The launcher owns one room at a time. Close the old worker set before
@@ -54,9 +126,16 @@ func (a *launcher) openSlot(slot int) tea.Cmd {
 	}
 	a.prompt = false
 	a.child = &roomUI{
-		dir: a.dir, slot: slot, fresh: !exists, private: a.background,
-		editor: model{console: &console{alerts: a.alerts, extensions: a.extensions, hosted: a.hosted, name: a.companion, plain: a.plain},
+		owner: a.owner, dir: a.dir, slot: slot, fresh: !exists, private: a.background,
+		editor: model{console: &console{idle: a.idle, alerts: a.alerts, extensions: a.extensions, hosted: a.hosted, name: a.companion, plain: a.plain},
 			width: max(1, a.width), height: max(1, a.height)},
 	}
 	return a.child.Init()
+}
+
+func (u *roomUI) parked(slot int) *chat.Room {
+	if u.owner != nil {
+		return u.owner.rooms[slot]
+	}
+	return nil
 }
