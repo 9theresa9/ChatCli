@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +22,7 @@ type chatAPI struct {
 	client               *http.Client
 }
 
-func chatBackend(name string) (Backend, error) {
+func chatBackend(name, model string) (Backend, error) {
 	var base, keyEnv string
 	switch name {
 	case "deepseek":
@@ -39,8 +40,10 @@ func chatBackend(name string) (Backend, error) {
 	if err != nil || !validBase(u, base, name == "ollama") {
 		return Backend{}, errors.New("Set CHATCLI_AI_BASE_URL to an HTTPS API base without credentials, query or fragment.")
 	}
-	model := os.Getenv("CHATCLI_AI_MODEL")
-	if !token(model, 128) {
+	if model == "" {
+		model = os.Getenv("CHATCLI_AI_MODEL")
+	}
+	if !token(model, 128) || looksLikeCredential(model) {
 		return Backend{}, errors.New("Set CHATCLI_AI_MODEL to the provider's model ID.")
 	}
 	if name == "ollama" && strings.Contains(strings.ToLower(model), "cloud") {
@@ -49,7 +52,7 @@ func chatBackend(name string) (Backend, error) {
 	var key string
 	if keyEnv != "" {
 		key = os.Getenv(keyEnv)
-		if !token(key, 4096) {
+		if !token(key, 4096) || model == key || len(key) >= 8 && (strings.Contains(model, key) || strings.Contains(base, key)) {
 			return Backend{}, errors.New("Missing or invalid " + keyEnv + ".")
 		}
 	}
@@ -66,7 +69,23 @@ func chatBackend(name string) (Backend, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	api := &chatAPI{endpoint: strings.TrimSuffix(base, "/") + "/chat/completions", model: model, key: key, client: client}
-	return Backend{Name: name, Target: u.Host, Model: model, Provider: api}, nil
+	return Backend{Name: name, Target: u.Host, Model: model, Provider: api, route: api.endpoint}, nil
+}
+
+var modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+
+func modelID(s string) bool {
+	return modelName.MatchString(s) && !strings.Contains(s, "://") && !looksLikeCredential(s)
+}
+
+func looksLikeCredential(s string) bool {
+	lower := strings.ToLower(s)
+	for _, p := range []string{"sk-", "sk_", "ghp_", "github_pat_", "xoxb-", "bearer "} {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func token(s string, limit int) bool {

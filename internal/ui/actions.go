@@ -11,10 +11,10 @@ import (
 	"github.com/9theresa9/ChatCli/internal/chat"
 )
 
-const actionHelp = "/edit N text · /recall N · /thread N [text] · /react N emoji · /readers N\n/star N · /unstar N · /stars [end] · /delete N|all confirm · /burn SECONDS\n/pin on|off · /mute on|off · /diag · /autolock MINUTES · /device id · /device link ID confirm\n/queue · /paste · /deletefile N|all confirm · /ai (provider and confirmation) · /bot stats\n" + codeHelp
+const actionHelp = "/edit N text · /recall N · /thread N [text] · /react N emoji · /readers N\n/star N · /unstar N · /stars [end] · /delete N|all confirm · /burn SECONDS\n/pin on|off · /mute on|off · /diag · /autolock MINUTES · /device id · /device link ID confirm\n/queue · /paste · /deletefile N|all confirm · /ai (preview, config, test) · /bot stats\n" + codeHelp
 
 var sharedActions = []actionItem{
-	{"/edit", "N new message"}, {"/recall", "N · withdraw your message"}, {"/react", "N emoji or - to remove"}, {"/thread", "N [reply] · show thread or reply"}, {"/star", "N · save locally"}, {"/unstar", "N · remove favorite"}, {"/stars", "[ending number] · local favorites"}, {"/pin", "on | off"}, {"/mute", "on | off"}, {"/delete", "N | all, then confirm · linked devices"}, {"/readers", "N · read and unread"}, {"/burn", "0..86400 seconds after reading"}, {"/device", "id | link ID confirm | unlink ID"}, {"/diag", "Local connection status"}, {"/autolock", "0..1440 idle minutes"}, {"/ai", "Provider, summary or todos"}, {"/code", "LANG text"}, {"/codefile", "LANG absolute_path"}, {"/codeconfirm", "Send code preview"}, {"/codecancel", "Discard code preview"}, {"/copy", "N · plaintext clipboard"},
+	{"/edit", "N new message"}, {"/recall", "N · withdraw your message"}, {"/react", "N emoji or - to remove"}, {"/thread", "N [reply] · show thread or reply"}, {"/star", "N · save locally"}, {"/unstar", "N · remove favorite"}, {"/stars", "[ending number] · local favorites"}, {"/pin", "on | off"}, {"/mute", "on | off"}, {"/delete", "N | all, then confirm · linked devices"}, {"/readers", "N · read and unread"}, {"/burn", "0..86400 seconds after reading"}, {"/device", "id | link ID confirm | unlink ID"}, {"/diag", "Local connection status"}, {"/autolock", "0..1440 idle minutes"}, {"/ai", "Preview tasks, config or test"}, {"/code", "LANG text"}, {"/codefile", "LANG absolute_path"}, {"/codeconfirm", "Send code preview"}, {"/codecancel", "Discard code preview"}, {"/copy", "N · plaintext clipboard"},
 }
 
 type conversation interface {
@@ -170,7 +170,7 @@ func (u *console) privateTools(line string) (string, bool) {
 		text, e := u.Copies(end, remove)
 		return result(text, e), true
 	case "/ai":
-		run, status := prepareAI(line, u.Focus(), u.Client)
+		run, status := u.prepareAI(line, u.Focus(), u.Client)
 		if run == nil {
 			return status, true
 		}
@@ -221,6 +221,11 @@ type aiResult struct {
 func (m *model) askAI(line, scope string, c conversation) tea.Cmd {
 	if fields := strings.Fields(line); len(fields) == 2 && fields[0] == "/ai" && fields[1] == "cancel" {
 		if m.cancelAI == nil {
+			if m.console != nil && m.pendingAI != nil {
+				m.stopAI()
+				m.overlay = "AI preview discarded."
+				return nil
+			}
 			m.overlay = "No AI request running."
 			return nil
 		}
@@ -236,13 +241,14 @@ func (m *model) askAI(line, scope string, c conversation) tea.Cmd {
 		m.overlay = "Conversation changed. Check the chat and try again."
 		return nil
 	}
-	run, status := prepareAI(line, scope, c)
-	if run == nil {
-		m.overlay = status
+	run, status := m.prepareAI(line, scope, c)
+	if m.Client != nil && scope != m.Focus() {
+		m.pendingAI = nil
+		m.overlay = "Conversation changed. Check the chat and try again."
 		return nil
 	}
-	if m.Client != nil && scope != m.Focus() {
-		m.overlay = "Conversation changed. Check the chat and try again."
+	if run == nil {
+		m.overlay = status
 		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -264,6 +270,9 @@ func (m *model) finishAI(v aiResult, scope string) {
 	}
 }
 func (m *model) stopAI() {
+	if m.console != nil {
+		m.pendingAI = nil
+	}
 	if m.cancelAI != nil {
 		m.cancelAI()
 		m.aiJob = nil
