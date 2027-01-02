@@ -24,7 +24,11 @@ func (l *launch) inbox(drafts bool) {
 	}
 	var list []destination
 	if l.background != nil {
-		for _, c := range l.background.Chats() {
+		chats := l.background.Chats()
+		if !drafts && len(chats) == 0 {
+			list = append(list, destination{Conversation: chat.Conversation{Name: l.idle.tr("Private chats", "私聊")}})
+		}
+		for _, c := range chats {
 			text, err := l.background.Draft(c.ID, nil)
 			if err != nil {
 				l.notice = "Cannot read drafts."
@@ -46,7 +50,7 @@ func (l *launch) inbox(drafts bool) {
 				l.notice = "Cannot read room."
 				return
 			}
-			value, err := r.Draft(r.View(0).Self, nil)
+			value, err := r.Draft(r.Self(), nil)
 			if err != nil {
 				l.notice = "Cannot read drafts."
 				return

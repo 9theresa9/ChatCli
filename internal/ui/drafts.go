@@ -72,7 +72,7 @@ func (m *model) draftKey(msg tea.Msg) bool {
 		if k.Code == tea.KeyF6 {
 			if len(m.input) == 0 {
 				m.insertDraft()
-			} else if !m.overflow && !strings.HasPrefix(strings.TrimSpace(string(m.input)), "/") {
+			} else if text := strings.TrimSpace(string(m.input)); !m.overflow && text != "" && !strings.HasPrefix(text, "/") {
 				m.flushDraft()
 				if !m.draft.dirty {
 					m.draft.parked = true
@@ -91,6 +91,9 @@ func (m *model) captureDraft() {
 		return
 	}
 	text := string(m.input)
+	if strings.TrimSpace(text) == "" {
+		text = ""
+	}
 	if strings.HasPrefix(strings.TrimSpace(text), "/") || d.parked && text == "" {
 		return
 	}

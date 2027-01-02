@@ -19,6 +19,9 @@ func (n *Client) Draft(peer string, replacement *string) (string, error) {
 	return draft(n.vault, peer, replacement)
 }
 
+// Self is the immutable identity of this open room slot.
+func (r *Room) Self() string { return r.self }
+
 func (r *Room) Draft(self string, replacement *string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

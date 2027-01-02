@@ -57,6 +57,7 @@ func TestDashboardAndDraftPrivacy(t *testing.T) {
 	if string(u.editor.input) != "private draft" || r.Count() != 0 {
 		t.Fatal("restored text submitted without display")
 	}
+	u.note = "Old notice"
 	u.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if v, err := r.Draft(u.snapshot.Self, nil); err != nil || v != "" || r.Count() != 1 {
 		t.Fatal("draft retained after send")
@@ -87,5 +88,22 @@ func TestDraftChangesScope(t *testing.T) {
 	m.flushDraft()
 	if d["B"] != "reply" {
 		t.Fatal("saved a command")
+	}
+}
+
+func TestEmptyDashboardAndWhitespaceDraft(t *testing.T) {
+	l := &launch{dir: t.TempDir(), idle: &idleLock{}, background: &chat.Client{}}
+	l.inbox(false)
+	if len(l.destinations) != 1 || l.destinations[0].locked || l.destinations[0].Name != "Private chats" {
+		t.Fatalf("%+v", l.destinations)
+	}
+	d := testDrafts{}
+	m := model{console: &console{}}
+	m.bindDraft(d, "A")
+	m.insert("   ")
+	m.captureDraft()
+	m.draftKey(tea.KeyPressMsg{Code: tea.KeyF6})
+	if m.draft.parked || m.draft.dirty || len(d) > 0 {
+		t.Fatal("saved whitespace")
 	}
 }
