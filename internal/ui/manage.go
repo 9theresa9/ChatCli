@@ -19,7 +19,7 @@ type managedChat interface {
 	Entries(int) ([]chat.Entry, error)
 }
 
-const privateHelp = actionHelp + "\n" + planHelp + "\n" + forwardHelp
+const privateHelp = actionHelp + "\n" + planHelp + "\n" + forwardHelp + "\n/filelimit 8|32|64 · /folder ABS_PATH"
 const selectHelp = "/select 10-20 [on:YYYY-MM-DD] | /select on:YYYY-MM-DD (recent 100) | /select delete confirm | /select cancel"
 const forwardHelp = "/forward N FULL_PEER_ID to preview, then repeat with confirm."
 const planHelp = "/schedule 30m|HH:MM|RFC3339 text · /remind N 30m · either command: list | cancel ID"

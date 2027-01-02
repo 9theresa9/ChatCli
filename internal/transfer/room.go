@@ -42,6 +42,12 @@ func RoomHub(dir string, vault *history.Store) (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := h.loadPolicy(); err != nil {
+		return nil, err
+	}
+	if err := h.expireFiles(time.Now()); err != nil {
+		return nil, err
+	}
 	return h, nil
 }
 

@@ -3,13 +3,12 @@
 package transfer
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/history"
-	"image/png"
+
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,6 +42,7 @@ type streamPhase uint8
 
 const (
 	phasePending streamPhase = iota // local draft or unanswered incoming invitation
+	phaseLimit                      // capability query before large file metadata
 	phaseWaiting                    // outgoing offer awaiting consent
 	phaseSending
 	phaseAwaitingAck
@@ -52,14 +52,17 @@ const (
 )
 
 type stream struct {
-	phase  streamPhase
-	offset int
-	last   time.Time
+	phase   streamPhase
+	offset  int
+	last    time.Time
+	started time.Time
+	from    int
+	large   *largeStream
 }
 
 func (s *stream) timedOut(now time.Time, durable bool) bool {
 	// A durable offer waits for consent until explicitly answered or cancelled.
-	if s.phase == phaseSaving || durable && s.phase == phaseWaiting {
+	if s.phase == phaseLimit || s.phase == phaseSaving || durable && s.phase == phaseWaiting {
 		return false
 	}
 	return now.Sub(s.last) > idle
@@ -83,6 +86,7 @@ type job struct {
 	confirmed       bool
 	done, failed    int
 	thumbnail       string
+	batch           []draft
 	version         uint64
 }
 type Hub struct {
@@ -105,6 +109,8 @@ type Hub struct {
 	since           uint64
 	members         map[string]uint64
 	roomQueue       []roomOffer
+	policy          filePolicy
+	cleaned         string
 }
 
 func New(dir string) *Hub { return &Hub{dir: dir, links: make(map[*Link]bool)} }
@@ -169,7 +175,14 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 		return
 	}
 	if h.durable() && j.incoming && j.remote == nil && j.offer.Resume && (j.peers[l].phase == phaseReceiving || j.peers[l].phase == phaseSaving) {
-		if result == linkLost && len(j.data) > 0 {
+		if s := j.peers[l]; s.large != nil {
+			if result == linkLost && h.checkpointLarge(s) != nil {
+				note = "Could not save large file checkpoint."
+			}
+			if result == stopped && h.clearLarge(h.scope, false, j.offer.ID) != nil {
+				note = "Could not remove interrupted file."
+			}
+		} else if result == linkLost && len(j.data) > 0 {
 			h.checkpoint(j)
 		} else if result == stopped {
 			if err := h.vault.Update(func(tx *history.Tx) error { return discardPartial(tx, h.scope, j.offer.ID) }); err != nil {
@@ -204,6 +217,11 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 	if len(j.peers) > 0 {
 		return
 	}
+	if !j.incoming && !j.confirmed && j.offer.Size > Limit {
+		if h.clearLarge(h.scope, true, j.offer.ID) != nil {
+			note = "Cannot remove encrypted preview. Check disk."
+		}
+	}
 	if j.incoming && !j.confirmed {
 		h.invitationChanged()
 	}
@@ -216,27 +234,13 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 	}
 }
 
-// Prepare reserves the peer set synchronously. The caller runs the returned
-// work off the UI thread. A cancelled or disconnected preview cannot reappear.
-func (h *Hub) Prepare(path string) (func(), error) {
-	return h.prepare(func() (string, []byte, error) { return ReadSource(path) }, false)
-}
-
-// PreparePNG reads only after an explicit clipboard command. The returned
-// work owns the snapshot and runs the regular picture gate before preview.
-func (h *Hub) PreparePNG(read func() ([]byte, error)) (func(), error) {
-	return h.prepare(func() (string, []byte, error) {
-		data, err := read()
-		if err == nil && (len(data) == 0 || len(data) > Limit) {
-			err = errors.New("Clipboard image must be 1 byte to 8 MiB.")
-		}
-		return "clipboard.png", data, err
-	}, true)
-}
-
-func (h *Hub) prepare(read func() (string, []byte, error), clipboard bool) (func(), error) {
+// Reserve the destination before handing the bounded read to the UI worker.
+func (h *Hub) prepare(read func(scope string, limit int) (draft, error)) (func(), error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.expireFiles(time.Now()) != nil {
+		return nil, errors.New("Cannot clean expired attachments.")
+	}
 	if out := h.outgoing(); out != nil && out.clearFailed {
 		return nil, errQueueCleanup
 	}
@@ -265,29 +269,19 @@ func (h *Hub) prepare(read func() (string, []byte, error), clipboard bool) (func
 	}
 	h.reading = true
 	h.previewError = ""
+	scope, limit := h.scope, h.policy.limit()
+	if !h.durable() {
+		limit = Limit
+	}
 	return func() {
-		name, data, e := read()
-		var thumb string
-		if e == nil {
-			img, err := decodePicture(name, data)
-			e = err
-			if clipboard && e == nil {
-				// Re-encode only pixels. Never send clipboard metadata, trailing
-				// data or unused bytes from an OS allocation.
-				var sanitized bytes.Buffer
-				if png.Encode(&sanitized, img) != nil || sanitized.Len() > Limit {
-					e = errors.New("Clipboard PNG exceeds 8 MiB.")
-				}
-				clear(data)
-				data = sanitized.Bytes()
-				thumb = thumbnail(img, true)
-			}
-		}
-		digest := fmt.Sprintf("%x", sha256.Sum256(data))
+		item, e := read(scope, limit)
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.reading = false
 		if h.active != j && h.extra != j {
+			if item.offer.Size > Limit {
+				h.clearLarge(scope, true, item.offer.ID)
+			}
 			return
 		}
 		if e != nil {
@@ -299,8 +293,7 @@ func (h *Hub) prepare(read func() (string, []byte, error), clipboard bool) (func
 			h.cancelPreview()
 			return
 		}
-		j.data, j.thumbnail = data, thumb
-		j.offer = Packet{ID: hex.EncodeToString(randBytes()), Op: "offer", Name: name, Size: len(data), Digest: digest}
+		j.data, j.offer, j.thumbnail, j.batch = item.data, item.offer, item.thumbnail, item.batch
 	}, nil
 }
 
@@ -310,11 +303,14 @@ func (h *Hub) Confirm() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	j := h.preview()
-	if j == nil || j.data == nil {
+	if j == nil || j.offer.ID == "" && len(j.batch) == 0 {
 		return errors.New("Preview a file before confirming.")
 	}
 	if out := h.outgoing(); out != nil && out.clearFailed {
 		return errQueueCleanup
+	}
+	if len(j.batch) > 0 {
+		return h.confirmBatch(j)
 	}
 	if h.group && (len(j.peers) == 0 || j.version != h.version) {
 		return errors.New("No current online preview. Check room members or use /confirm all.")
@@ -365,7 +361,7 @@ func (j *job) canPark(l *Link) bool {
 		return true
 	}
 	s := j.peers[l]
-	return len(j.peers) == 1 && s != nil && s.phase == phaseWaiting
+	return len(j.peers) == 1 && s != nil && (s.phase == phaseWaiting || s.phase == phaseLimit)
 }
 
 // A nil link represents an authenticated mailbox invitation. Both paths
@@ -405,11 +401,21 @@ func (h *Hub) accept(j *job, l *Link, s *stream) {
 	s.phase = phaseReceiving
 	s.last = time.Now()
 	l.control = &Packet{ID: j.offer.ID, Op: "accept"}
+	if j.offer.Size > Limit {
+		if err := h.startLarge(j, s, l.control); err != nil {
+			h.clearLarge(h.scope, false, j.offer.ID)
+			h.stop(l, "Cannot reserve storage or resume. Check large file quota.")
+			return
+		}
+		s.started, s.from = time.Now(), s.offset
+		return
+	}
 	if j.remote == nil {
 		j.data = make([]byte, 0, j.offer.Size)
 		if h.durable() && j.offer.Resume {
 			h.resume(j, l, s)
 		}
+		s.started, s.from = time.Now(), s.offset
 	}
 }
 func (h *Hub) decline(l *Link, why string) {
@@ -421,6 +427,9 @@ func (h *Hub) decline(l *Link, why string) {
 	}
 	if h.active.incoming && h.durable() {
 		if h.vault.Update(func(tx *history.Tx) error {
+			if err := discardLarge(tx, h.scope, false, h.active.offer.ID); err != nil {
+				return err
+			}
 			if err := discardPartial(tx, h.scope, h.active.offer.ID); err != nil {
 				return err
 			}
@@ -499,7 +508,10 @@ func (h *Hub) status() string {
 	if j.clearFailed {
 		return errQueueCleanup.Error()
 	}
-	if !j.incoming && !j.confirmed && j.data == nil {
+	if len(j.batch) > 0 {
+		return j.thumbnail
+	}
+	if !j.incoming && !j.confirmed && j.offer.ID == "" {
 		return "Reading file...  Esc Cancel or /cancel"
 	}
 	p := j.offer
@@ -518,7 +530,7 @@ func (h *Hub) status() string {
 			if s.phase == phaseSaving {
 				return "Verifying and saving " + info
 			}
-			return fmt.Sprintf("Receiving %s  %d%%  /cancel", info, 100*s.offset/p.Size)
+			return fmt.Sprintf("Receiving %s  %d%% %s /cancel", info, 100*s.offset/p.Size, s.progress(p.Size, time.Now()))
 		}
 	}
 	if !j.incoming && !j.confirmed && h.group && len(h.members) > 0 {
@@ -540,10 +552,17 @@ func (h *Hub) status() string {
 		return j.thumbnail + fmt.Sprintf("Offer %s to %d online peer(s)? /confirm or /cancel   Esc Cancel", info, len(j.peers))
 	}
 	sent := 0
+	progress := ""
 	for _, s := range j.peers {
+		if s.phase == phaseLimit {
+			return "Waiting for compatible direct peer and /filelimit. Use /cancel N to remove."
+		}
+		if len(j.peers) == 1 {
+			progress = s.progress(p.Size, time.Now())
+		}
 		sent += s.offset
 	}
-	return fmt.Sprintf("Offering %s  %d%%  %d delivered, %d skipped  /cancel", info, 100*sent/(len(j.peers)*p.Size), j.done, j.failed)
+	return fmt.Sprintf("Offering %s  %d%%  %d delivered, %d skipped  /cancel", info, 100*sent/(len(j.peers)*p.Size), j.done, j.failed) + progress
 }
 func (l *Link) Next() *Packet {
 	h := l.h
@@ -566,6 +585,11 @@ func (l *Link) Next() *Packet {
 			if s.phase == phaseSaving {
 				return nil
 			}
+			if s.phase == phaseLimit && l.control == nil && now.Sub(s.last) > idle {
+				// Old peers ignore the probe. A changed limit can be learned
+				// on the same direct connection without resending the file.
+				j.stageOffer(l, s, now)
+			}
 			if s.timedOut(now, h.durable()) {
 				if h.group && j.offer.Broadcast {
 					// No terminal decision was made. Release the slot for other
@@ -582,6 +606,15 @@ func (l *Link) Next() *Packet {
 					h.stop(l, "Timed out")
 				}
 			} else if s.phase == phaseSending && l.control == nil {
+				if s.large != nil {
+					p, err := h.nextLarge(j, s)
+					if err != nil {
+						h.stop(l, "Cannot read large attachment.")
+						return nil
+					}
+					s.last = now
+					return p
+				}
 				end := min(s.offset+Chunk, len(j.data))
 				p := &Packet{ID: j.offer.ID, Op: "data", Offset: s.offset, Data: j.data[s.offset:end]}
 				s.offset = end
@@ -605,6 +638,21 @@ func (l *Link) Receive(p *Packet) {
 		return
 	}
 	j := h.active
+	if p.Op == "limits" && h.durable() {
+		if l.control == nil {
+			l.control = &Packet{ID: p.ID, Op: "capacity", Size: h.policy.limit()}
+		}
+		return
+	}
+	if p.Op == "capacity" {
+		if j != nil && p.ID == j.offer.ID && j.peers[l] != nil && j.peers[l].phase == phaseLimit && l.control == nil && p.Size >= j.offer.Size && p.Size <= maxLarge {
+			offer := j.offer
+			offer.Resume = true
+			j.peers[l].phase = phaseWaiting
+			l.control = &offer
+		}
+		return
+	}
 	if p.Op == "offer" {
 		if j != nil && j.remote != nil && l.control == nil && validOffer(*p) && j.matchesOffer(*p) {
 			if j.peers[j.remote].phase == phaseSaving {
@@ -614,15 +662,15 @@ func (l *Link) Receive(p *Packet) {
 			}
 			return
 		}
-		valid := validOffer(*p)
+		valid := validOffer(*p) || h.durable() && p.Resume && p.Size <= h.policy.limit() && validLarge(*p)
 		park := h.durable() && valid && j.canPark(l)
 		if l.control != nil {
 			// Confirm may have staged our offer since Next. Only that
 			// unsent offer can yield the control slot to an incoming one.
-			if !park || l.control.Op != "offer" || l.control.ID != j.offer.ID {
+			if !park || l.control.Op != "offer" && l.control.Op != "limits" || l.control.ID != j.offer.ID {
 				return
 			}
-		} else if park && j.peers[l] != nil && j.offer.ID < p.ID {
+		} else if park && j.peers[l] != nil && j.peers[l].phase != phaseLimit && j.offer.ID < p.ID {
 			// Both offers are already on the wire. The smaller ID goes first.
 			return
 		}
@@ -683,6 +731,15 @@ func (l *Link) Receive(p *Packet) {
 		l.control = nil
 		h.finish(l, stopped, "Declined or cancelled")
 	case p.Op == "accept" && s.phase == phaseWaiting && l.control == nil:
+		if j.offer.Size > Limit {
+			if err := h.startLarge(j, s, p); err != nil {
+				h.stop(l, "Invalid resume request or encrypted snapshot.")
+				return
+			}
+			s.phase, s.last = phaseSending, time.Now()
+			s.started, s.from = s.last, s.offset
+			return
+		}
 		if !h.load(j) {
 			h.stop(l, "Cannot open encrypted snapshot")
 			return
@@ -696,12 +753,18 @@ func (l *Link) Receive(p *Packet) {
 		}
 		s.phase = phaseSending
 		s.last = time.Now()
+		s.started, s.from = s.last, s.offset
 	case p.Op == "done" && (s.phase == phaseAwaitingAck || (h.durable() || h.group && j.offer.Broadcast) && s.phase == phaseWaiting):
 		l.control = nil
 		h.finish(l, completed, "Complete")
 	case p.Op == "data" && s.phase == phaseReceiving && l.control == nil:
 		if p.Offset != s.offset || len(p.Data) != min(Chunk, j.offer.Size-s.offset) {
 			h.stop(l, "Invalid chunk")
+			return
+		}
+		if s.large != nil {
+			s.last = time.Now()
+			h.receiveLarge(l, j, s, p.Data)
 			return
 		}
 		j.data = append(j.data, p.Data...)
@@ -808,6 +871,11 @@ func (h *Hub) preview() *job {
 }
 
 func (h *Hub) cancelPreview() bool {
+	if j := h.preview(); j != nil && j.offer.Size > Limit {
+		if h.clearLarge(h.scope, true, j.offer.ID) != nil {
+			h.previewError = "Cannot remove encrypted preview. Check disk."
+		}
+	}
 	if h.extra != nil {
 		h.extra = nil
 		return true
@@ -825,8 +893,9 @@ func (h *Hub) Previewing() bool {
 	return h.preview() != nil
 }
 
-func validOffer(p Packet) bool {
+func validOffer(p Packet) bool { return validSize(p, Limit) }
+func validSize(p Packet, limit int) bool {
 	_, e := hex.DecodeString(p.ID)
 	digest, d := hex.DecodeString(p.Digest)
-	return p.Op == "offer" && len(p.ID) == 32 && e == nil && d == nil && len(digest) == 32 && safeName(p.Name) && p.Size >= 1 && p.Size <= Limit && len(p.Data) == 0
+	return p.Op == "offer" && len(p.ID) == 32 && e == nil && d == nil && len(digest) == 32 && safeName(p.Name) && p.Size >= 1 && p.Size <= limit && len(p.Data) == 0
 }

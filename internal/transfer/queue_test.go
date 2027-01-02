@@ -251,7 +251,7 @@ func TestQueueCleanupBlocksNewCommit(t *testing.T) {
 	h := privateHub(t)
 	addQueued(t, h, "first", []byte("1"))
 	addQueued(t, h, "second", []byte("2"))
-	read, err := h.prepare(func() (string, []byte, error) { return "third", []byte("3"), nil }, false)
+	read, err := h.prepare(func(string, int) (draft, error) { return fileDraft("third", []byte("3"), false) })
 	if err != nil {
 		t.Fatal(err)
 	}

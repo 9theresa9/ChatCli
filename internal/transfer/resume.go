@@ -46,6 +46,12 @@ func discardPartial(tx *history.Tx, scope, id string) error {
 
 // Forget removes only pending transport state, keeping the local archive.
 func Forget(tx *history.Tx, scope string) error {
+	if err := discardLarge(tx, scope, true, ""); err != nil {
+		return err
+	}
+	if err := discardLarge(tx, scope, false, ""); err != nil {
+		return err
+	}
 	if err := discardPartial(tx, scope, ""); err != nil {
 		return err
 	}

@@ -51,6 +51,16 @@ func (m *model) fileCommand(files *transfer.Hub, line string) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch cmd {
+	case "/filelimit", "/fileexpiry":
+		m.overlay = files.Policy(cmd, arg)
+	case "/folder":
+		work, err := files.PrepareFolder(arg)
+		if err != nil {
+			m.overlay = err.Error()
+			return nil, true
+		}
+		m.overlay = ""
+		return func() tea.Msg { work(); return fileRead{} }, true
 	case "/queue":
 		m.overlay = files.Queue()
 	case "/deletefile":
