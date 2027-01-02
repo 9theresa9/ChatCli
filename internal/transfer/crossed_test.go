@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/9theresa9/ChatCli/internal/history"
 )
@@ -103,5 +104,65 @@ func TestConfirmBetweenNextAndReceive(t *testing.T) {
 	x.Receive(y.Next())
 	if !a.Incoming() || y.Next() != nil {
 		t.Fatal("local offer did not resume once after the reply")
+	}
+}
+
+func TestMailboxInvitationWithDirectOnlyFile(t *testing.T) {
+	h := privateHub(t)
+	queueFile(t, h, "a")
+	out := h.active
+	in := out.offer
+	in.ID = strings.Repeat("b", 32)
+	if answer, err := h.MailOffer(t.Context(), in); err != nil || answer != "" || !h.Incoming() {
+		t.Fatal("direct-only file blocked the mailbox invitation", answer, err)
+	}
+	if _, data, err := h.MailUpload(out.number); err != nil || data != nil {
+		t.Fatal("uploaded a file queued before consent", err)
+	}
+	out.created = time.Now().Add(-8 * 24 * time.Hour).UnixMilli()
+	if _, data, err := h.MailUpload(0); err != nil || data != nil {
+		t.Fatal("uploaded an expired file", err)
+	}
+	h.Answer(1, true)
+	if reply, err := h.MailReceive(in, []byte("fixture")); err != nil || reply != "done" {
+		t.Fatal("mailbox receive failed", reply, err)
+	}
+	link := h.Attach("peer")
+	defer link.Close()
+	if p := link.Next(); p == nil || p.Op != "offer" || p.ID != out.offer.ID || link.Next() != nil {
+		t.Fatal("lost the direct-only file", p)
+	}
+}
+
+func TestParkedUploadDuringMailboxInvitation(t *testing.T) {
+	h := privateHub(t)
+	queueFile(t, h, "a")
+	in := h.active.offer
+	in.ID = strings.Repeat("b", 32)
+	if _, err := h.MailOffer(t.Context(), in); err != nil || !h.Incoming() {
+		t.Fatal("missing mailbox invitation", err)
+	}
+	for attempt := range 2 {
+		out, data, err := h.MailUpload(0)
+		if err != nil || string(data) != "fixture" || out.ID == in.ID {
+			t.Fatal("parked upload unavailable", attempt, err)
+		}
+		if h.Focus("other") == nil {
+			t.Fatal("switched contacts during upload")
+		}
+		// Simulate a failed upload, then a successful retry while still awaiting consent.
+		if attempt == 1 {
+			if err := h.MailResult(out.ID, "Queued", time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.EndUpload(out.ID)
+		if !h.Incoming() {
+			t.Fatal("upload displaced the incoming invitation")
+		}
+	}
+	h.ClearMailPreview()
+	if h.active == nil || h.active.incoming || h.active.uploading || !h.active.hostedAt(time.Now()) {
+		t.Fatal("clearing the preview lost the hosted send")
 	}
 }

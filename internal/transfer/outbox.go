@@ -17,6 +17,15 @@ type queuedFile struct {
 }
 
 func (h *Hub) durable() bool { return h.vault != nil && !h.group && h.scope != "" }
+
+// The outgoing slot survives an incoming invitation. Caller holds h.mu.
+func (h *Hub) outgoing() *job {
+	if j := h.active; j != nil && j.incoming {
+		return j.parked
+	}
+	return h.active
+}
+
 func (h *Hub) restore() error {
 	if !h.durable() {
 		return nil

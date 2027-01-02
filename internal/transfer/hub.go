@@ -257,7 +257,8 @@ func (j *job) canPark(l *Link) bool {
 		return false
 	}
 	if len(j.peers) == 0 {
-		return l != nil || j.hosted != 0
+		// A direct-only send may never become eligible for hosting.
+		return true
 	}
 	s := j.peers[l]
 	return len(j.peers) == 1 && s != nil && s.phase == phaseWaiting

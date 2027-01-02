@@ -13,8 +13,8 @@ import (
 // post-consent offer has not yet been durably hosted.
 func (h *Hub) MailUpload(first int) (Packet, []byte, error) {
 	h.mu.Lock()
-	j := h.active
-	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.number <= first || j.clearFailed || j.uploading || len(j.peers) > 0 || j.hosted != 0 || time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
+	j := h.outgoing()
+	if !h.durable() || j == nil || !j.confirmed || j.number <= first || j.clearFailed || j.uploading || len(j.peers) > 0 || j.hosted != 0 || time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
 		h.mu.Unlock()
 		return Packet{}, nil, nil
 	}
@@ -38,11 +38,8 @@ func (h *Hub) MailUpload(first int) (Packet, []byte, error) {
 func (h *Hub) MailResult(id, state string, expiry int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	j := h.active
-	if j != nil && j.incoming {
-		j = j.parked
-	}
-	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.offer.ID != id {
+	j := h.outgoing()
+	if !h.durable() || j == nil || !j.confirmed || j.offer.ID != id {
 		return nil
 	}
 	switch state {
@@ -181,8 +178,11 @@ func (h *Hub) ClearMailPreview() {
 func (h *Hub) EndUpload(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if j := h.active; j != nil && j.offer.ID == id {
+	if j := h.outgoing(); j != nil && j.offer.ID == id {
 		j.uploading = false
+		if j != h.active {
+			return
+		}
 		// A link may have attached during the upload. Resume immediately
 		// on failure, or let Next pick up a successfully hosted offer later.
 		now := time.Now()
