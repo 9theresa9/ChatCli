@@ -111,3 +111,22 @@ func TestQuoteBoundaries(t *testing.T) {
 		t.Fatal("unicode quote split")
 	}
 }
+
+func TestRoomReplyLiteralHeader(t *testing.T) {
+	r, err := OpenRoom(t.TempDir(), []byte("test password"), true, 1)
+	checkRoom(t, err)
+	defer r.Close()
+	checkRoom(t, r.Create("sample"))
+	const literal = `[reply #7 Bob "x"] hello`
+	checkRoom(t, r.Send(RoomText("", literal)))
+	checkRoom(t, r.Reply(1, RoomText("Alice", "answer")))
+	checkRoom(t, r.Reply(2, RoomText("", literal)))
+	checkRoom(t, r.Reply(3, "last"))
+	posts := r.View(0).Posts
+	for i, want := range []string{literal, "Alice: answer", literal} {
+		q, _ := SplitQuote(posts[i+1].Text)
+		if q.Number != i+1 || q.Snippet != want {
+			t.Errorf("reply to #%d: got %+v, want snippet %q", i+1, q, want)
+		}
+	}
+}

@@ -29,8 +29,7 @@ func snippet(text string, limit int) string {
 	return strings.Clone(text)
 }
 
-func quote(number int, author, text string) Quote {
-	_, body := SplitQuote(text)
+func quote(number int, author, body string) Quote {
 	return Quote{Number: number, Sender: Nickname(author), Snippet: snippet(body, 48)}
 }
 
@@ -90,7 +89,8 @@ func (n *Client) Reply(number int, body string) (string, error) {
 	if rows[0].Sent {
 		author = n.Self()
 	}
-	text := quote(number, author, rows[0].Text).String() + " " + body
+	_, original := SplitQuote(rows[0].Text)
+	text := quote(number, author, original).String() + " " + body
 	if problem := n.SendTo(id, text); problem != "" {
 		return "", errors.New(problem)
 	}
@@ -120,7 +120,8 @@ func (r *Room) Reply(number int, body string) error {
 		}
 	}
 	_, text := splitStamp(p.Text)
-	_, text = displayPost(text)
+	_, text = SplitQuote(text)
+	_, text = displayBody(text)
 	if err := r.sendLocked(quote(number, p.Author, text).String() + " " + body); err != nil {
 		return errors.New("Reply not saved. Check message length and storage.")
 	}
