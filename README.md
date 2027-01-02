@@ -167,6 +167,8 @@ Preview locally with `/ai preview summary last:10`, `/ai ask #4-8 What changed?`
 
 ## Privacy and backups
 
+Use `chatcli usage` for logical storage totals. Offline `chatcli compact [room N]` on Linux verifies the rewritten encrypted database and retains a separate rollback copy. Read the [backup and recovery drill](docs/recovery.md) first.
+
 Use `/autolock 15` for a 15-minute idle lock in this process, including detached time. It defaults to off. Use `/diag` in a chat to check delivery backlog and network state without printing message text. Stop ChatCli before `chatcli check [room N]`, `chatcli passwd [room N]`, `chatcli backup FILE` or `chatcli -dir NEW_DIRECTORY restore FILE`. Private signing keys move into the encrypted store upon unlock. Keep copies of old data protected and never run a restored identity alongside the original. See [backup, restore and key storage](docs/security.md).
 
 - Use a long, unique passphrase of at least eight characters. **Lost passphrases cannot be recovered.** Private chats and rooms use separate identities and encrypted local archives.
@@ -186,7 +188,9 @@ To build from source with Go 1.26 or later, run `go build -trimpath -buildvcs=fa
 
 ## Building and extending ChatCli
 
-The **Release** workflow builds the client with CGO disabled for Linux and Windows on amd64 and arm64. Manual runs upload a `chatcli` workflow artifact. Pushing a `v*` tag also publishes the four binaries and `SHA256SUMS.txt` to GitHub Releases. Verify the downloads with `sha256sum -c SHA256SUMS.txt` in the directory containing all four binaries. On Windows, compare `Get-FileHash .\chatcli-windows-amd64.exe -Algorithm SHA256` with its entry. On Linux, make the selected binary executable with `chmod +x`.
+Use `chatcli update-check` to explicitly query GitHub for a stable version. It never auto-installs updates. See [release verification](docs/updates.md) for checking the signed provenance of tagged builds.
+
+The **Release** workflow builds the client with CGO disabled for Linux and Windows on amd64 and arm64. Manual runs upload a `chatcli` workflow artifact. Pushing a `v*` tag also publishes the four binaries and `SHA256SUMS.txt` to GitHub Releases. Only canonical `vMAJOR.MINOR.PATCH` tags are stable releases. Other `v*` tags produce prereleases. Verify the downloads with `sha256sum -c SHA256SUMS.txt` in the directory containing all four binaries. On Windows, compare `Get-FileHash .\chatcli-windows-amd64.exe -Algorithm SHA256` with its entry. On Linux, make the selected binary executable with `chmod +x`.
 
 For trusted, compiled-in extensions, create one [extension.Registry](internal/extension/registry.go) per session and set `ui.Options.Extensions` in `main.go` before dispatch to foreground or background mode. Check registration errors at startup.
 

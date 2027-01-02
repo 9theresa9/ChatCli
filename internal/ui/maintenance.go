@@ -69,14 +69,25 @@ func Maintenance(dir string, args []string) (bool, error) {
 				err = history.Restore(dir, args[1], pass)
 			}
 		}
-	case "check", "passwd":
+	case "usage":
+		if len(args) != 1 {
+			return true, errors.New("Usage: chatcli [-dir DIR] usage")
+		}
+		usage, err := history.StorageUsage(dir)
+		if err != nil {
+			return true, err
+		}
+		fmt.Printf("Archive bytes: databases %d, chat %d, files %d, pictures %d, rollback %d\n",
+			usage.Databases, usage.Chat, usage.Files, usage.Pictures, usage.Rollback)
+		return true, nil
+	case "check", "passwd", "compact":
 		slot := 0
 		if len(args) != 1 {
 			if len(args) == 3 && args[1] == "room" {
 				slot, _ = strconv.Atoi(args[2])
 			}
 			if slot < 1 || slot > chat.MaxRoomSlot {
-				return true, errors.New("Usage: chatcli [-dir DIR] check|passwd [room 1-99]")
+				return true, errors.New("Usage: chatcli [-dir DIR] check|passwd|compact [room 1-99]")
 			}
 		}
 		pass, errRead := readPassphrase("Current archive passphrase: ")
@@ -84,6 +95,10 @@ func Maintenance(dir string, args []string) (bool, error) {
 			return true, errRead
 		}
 		defer clear(pass)
+		if args[0] == "compact" {
+			err = history.Compact(dir, slot, pass)
+			break
+		}
 		var replacement []byte
 		if args[0] == "passwd" {
 			replacement, err = confirmPassphrase("New archive passphrase: ")
