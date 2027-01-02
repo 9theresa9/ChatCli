@@ -72,8 +72,11 @@ func server(cert tls.Certificate, handler http.Handler) *http.Server {
 			handler.ServeHTTP(w, r)
 		}),
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}},
-		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second,
-		WriteTimeout: 25 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       20 * time.Second,
+		WriteTimeout:      25 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    8192,
 		// net/http otherwise logs remote addresses and handshake details.
 		ErrorLog: log.New(io.Discard, "", 0),
 	}

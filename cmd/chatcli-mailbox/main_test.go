@@ -214,3 +214,27 @@ func TestServeTLSShutdown(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckRejectsAliasedDatabase(t *testing.T) {
+	c := fixture(t)
+	db := filepath.Join(c.data, "mailbox.db")
+	target := filepath.Join(t.TempDir(), "other")
+	write(t, target, nil)
+	if runtime.GOOS != "windows" {
+		if err := os.Link(target, db); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.load(); err == nil {
+			t.Fatal("hard link accepted")
+		}
+		if err := os.Remove(db); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, db); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.load(); err == nil {
+			t.Fatal("symbolic link accepted")
+		}
+	}
+}
