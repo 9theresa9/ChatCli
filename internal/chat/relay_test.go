@@ -73,6 +73,13 @@ func TestLocalRelay(t *testing.T) {
 	// The only live copy in transit is the sealed one on the helper.
 	h = mailNode(t, dh, "helper")
 	b = mailNode(t, db, "Bob")
+	// Simulate losing the last direct acknowledgement: Bob already
+	// pinned Alice's key, but must not upload new messages yet.
+	b.office.mu.Lock()
+	partial := b.office.subs[aid].consent
+	partial.Ready = false
+	b.office.replace(aid, partial)
+	b.office.mu.Unlock()
 	connectRelay(t, b, h)
 	if !b.SelectPeer(aid) || b.Current() != nil {
 		t.Fatal("unexpected direct link")
@@ -80,6 +87,9 @@ func TestLocalRelay(t *testing.T) {
 	eventuallyRoom(t, func() bool { return len(b.Recent(1)) == 1 })
 	if row := b.Recent(1)[0]; row.Sent || row.Text != secret {
 		t.Fatal("incorrect delivery")
+	}
+	if !strings.Contains(b.RelayHint(), "Waiting for direct confirmation") {
+		t.Fatal("premature send grant")
 	}
 	b.office.mu.Lock()
 	link := b.office.links[hid]

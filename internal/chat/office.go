@@ -254,10 +254,12 @@ func (n *Client) dispatch() {
 		o.mu.Lock()
 		jobs := make(map[string]*subscription)
 		for id, s := range o.subs {
-			if s.Ready {
+			// The peer can already have seen our acceptance when a direct
+			// connection drops. Receive using its pinned key, but do not send.
+			if s.Keys.Remote != [32]byte{} {
 				if o.links[s.Helper] != nil {
 					jobs[id] = s
-				} else {
+				} else if s.Ready {
 					s.status = "Relay enabled (helper offline)"
 				}
 			}
@@ -276,6 +278,8 @@ func (n *Client) dispatch() {
 			if o.subs[id] == s {
 				s.cursor = round.cursor
 				switch {
+				case !s.Ready:
+					s.status = "Waiting for direct confirmation."
 				case e == nil:
 					s.status = "Relay enabled"
 				case errors.Is(e, mailbox.ErrFull):
