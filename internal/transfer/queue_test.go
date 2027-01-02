@@ -96,7 +96,7 @@ func TestQueueReopenPromoteCancelAndDelete(t *testing.T) {
 	if !strings.Contains(h.Delete("3 confirm"), "removed") || !strings.Contains(h.Catalog("/files", "3", true), "#3 [deleted]") {
 		t.Fatal("catalog tombstone missing")
 	}
-	if !strings.Contains(h.Catalog("/export", "3", true), "Could not") {
+	if !strings.Contains(h.Catalog("/export", "3", true), "deleted file") {
 		t.Fatal("deleted file exported")
 	}
 	if !strings.Contains(h.Delete("all confirm"), "removed") {
@@ -244,5 +244,30 @@ func TestPasteRequiresPreviewAndImageGate(t *testing.T) {
 	}
 	if err := h.Confirm(); err != nil || !strings.Contains(h.Queue(), "clipboard.png") {
 		t.Fatal(h.Status(), err)
+	}
+}
+
+func TestQueueCleanupBlocksNewCommit(t *testing.T) {
+	h := privateHub(t)
+	addQueued(t, h, "first", []byte("1"))
+	addQueued(t, h, "second", []byte("2"))
+	read, err := h.prepare(func() (string, []byte, error) { return "third", []byte("3"), nil }, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read()
+	h.outgoing().clearFailed = true
+	if h.Confirm() != errQueueCleanup || h.CancelQueued(2) != errQueueCleanup {
+		t.Fatal("rewrote terminal head")
+	}
+	h.CancelPreview()
+	if _, err := h.Prepare("ignored"); err != errQueueCleanup {
+		t.Fatal("allowed another draft", err)
+	}
+	if err := h.CancelQueued(1); err != nil {
+		t.Fatal(err)
+	}
+	if h = reloadQueue(t, h); h.outgoing().number != 2 || len(h.waiting) != 0 {
+		t.Fatal("unexpected persisted queue")
 	}
 }

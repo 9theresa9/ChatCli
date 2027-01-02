@@ -69,6 +69,7 @@ func (h *Hub) ConfirmAll() error {
 	if len(h.roomQueue) >= queueLimit {
 		return errors.New("Room queue full. Use /queue and /cancel N.")
 	}
+	j.created = time.Now().UnixMilli()
 	q := roomOffer{queuedFile: j.queued(), SenderSince: h.since, Remaining: maps.Clone(h.members)}
 	q.Offer.Broadcast = true
 	err := h.vault.Update(func(tx *history.Tx) error {

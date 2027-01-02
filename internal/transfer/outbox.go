@@ -193,6 +193,9 @@ func (h *Hub) CancelQueued(number int) error {
 		}
 		return nil
 	}
+	if j.clearFailed {
+		return errQueueCleanup
+	}
 	for i, item := range h.waiting {
 		if item.Number == number {
 			next := slices.Delete(slices.Clone(h.waiting), i, i+1)

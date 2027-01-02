@@ -157,6 +157,9 @@ func (h *Hub) Catalog(cmd, arg string, plain bool) string {
 			name, data = a.Name, b
 			return nil
 		})
+		if err == history.ErrFileDeleted {
+			return "Could not open deleted file."
+		}
 		if err != nil {
 			return "Could not open encrypted file. Check /files and your backup."
 		}

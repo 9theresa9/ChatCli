@@ -149,3 +149,36 @@ func TestRoomQueuePreviewEpochBusyDeclineAndCancel(t *testing.T) {
 		t.Fatal("queued under prior sender admission")
 	}
 }
+
+func TestRoomQueueTimeoutIsNotConsent(t *testing.T) {
+	a := roomFilesForTest(t, privateHub(t), 2, map[string]uint64{"b": 2})
+	b := roomFilesForTest(t, privateHub(t), 2, map[string]uint64{"a": 1})
+	roomPreview(t, a)
+	if err := a.ConfirmAll(); err != nil {
+		t.Fatal(err)
+	}
+	x, y := a.AttachAt("b", 2), b.AttachAt("a", 2)
+	defer x.Close()
+	defer y.Close()
+	offer := x.Next()
+	y.Receive(offer)
+	a.active.peers[x].last = time.Now().Add(-2 * idle)
+	y.Receive(x.Next())
+	if len(a.roomQueue) != 1 || b.Incoming() || x.Next() != nil {
+		t.Fatal("lost invitation or immediate retry")
+	}
+	x.retry = time.Time{}
+	y.Receive(x.Next())
+	b.active.peers[y].last = time.Now().Add(-2 * idle)
+	x.Receive(y.Next())
+	if len(a.roomQueue) != 1 || b.Incoming() || x.Next() != nil {
+		t.Fatal("receiver timeout recorded as decline")
+	}
+	x.retry = time.Time{}
+	y.Receive(x.Next())
+	b.Answer(b.serial, false)
+	x.Receive(y.Next())
+	if len(a.roomQueue) != 0 {
+		t.Fatal("explicit decline ignored")
+	}
+}

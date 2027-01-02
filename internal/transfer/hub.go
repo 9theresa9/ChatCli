@@ -237,6 +237,9 @@ func (h *Hub) PreparePNG(read func() ([]byte, error)) (func(), error) {
 func (h *Hub) prepare(read func() (string, []byte, error), clipboard bool) (func(), error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if out := h.outgoing(); out != nil && out.clearFailed {
+		return nil, errQueueCleanup
+	}
 	if h.reading || h.extra != nil || h.active != nil && (!h.durable() || !h.active.confirmed && !h.active.incoming) {
 		return nil, errors.New("Transfer busy. Use /cancel first.")
 	}
@@ -300,12 +303,18 @@ func (h *Hub) prepare(read func() (string, []byte, error), clipboard bool) (func
 		j.offer = Packet{ID: hex.EncodeToString(randBytes()), Op: "offer", Name: name, Size: len(data), Digest: digest}
 	}, nil
 }
+
+var errQueueCleanup = errors.New("Cannot update file queue. Check disk and use /cancel to clear it.")
+
 func (h *Hub) Confirm() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	j := h.preview()
 	if j == nil || j.data == nil {
 		return errors.New("Preview a file before confirming.")
+	}
+	if out := h.outgoing(); out != nil && out.clearFailed {
+		return errQueueCleanup
 	}
 	if h.group && (len(j.peers) == 0 || j.version != h.version) {
 		return errors.New("No current online preview. Check room members or use /confirm all.")
@@ -488,7 +497,7 @@ func (h *Hub) status() string {
 		return h.note
 	}
 	if j.clearFailed {
-		return "Cannot update file queue. Check disk and use /cancel to clear it."
+		return errQueueCleanup.Error()
 	}
 	if !j.incoming && !j.confirmed && j.data == nil {
 		return "Reading file...  Esc Cancel or /cancel"
@@ -558,7 +567,20 @@ func (l *Link) Next() *Packet {
 				return nil
 			}
 			if s.timedOut(now, h.durable()) {
-				h.stop(l, "Timed out")
+				if h.group && j.offer.Broadcast {
+					// No terminal decision was made. Release the slot for other
+					// members and let the sender retry this encrypted snapshot.
+					op := "cancel"
+					if j.incoming {
+						op = "busy"
+					} else {
+						l.retry = now.Add(idle)
+					}
+					l.control = &Packet{Op: op, ID: j.offer.ID}
+					h.finish(l, linkLost, "Room transfer timed out. Will retry.")
+				} else {
+					h.stop(l, "Timed out")
+				}
 			} else if s.phase == phaseSending && l.control == nil {
 				end := min(s.offset+Chunk, len(j.data))
 				p := &Packet{ID: j.offer.ID, Op: "data", Offset: s.offset, Data: j.data[s.offset:end]}
@@ -652,7 +674,7 @@ func (l *Link) Receive(p *Packet) {
 		return
 	}
 	switch {
-	case p.Op == "busy" && h.group && j.offer.Broadcast && !j.incoming && s.phase == phaseWaiting:
+	case p.Op == "busy" && h.group && j.offer.Broadcast && !j.incoming:
 		if l.retry.Before(time.Now()) {
 			l.retry = time.Now().Add(5 * time.Second)
 		}
