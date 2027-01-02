@@ -29,8 +29,16 @@ func (c config) load() (tls.Certificate, [][2]string, error) {
 		return empty, nil, errors.New("use an absolute non-root -data directory without symlinks")
 	}
 	st, err := os.Lstat(dir)
-	if err != nil || !st.IsDir() || runtime.GOOS != "windows" && st.Mode().Perm() != 0700 {
+	if err != nil || !st.IsDir() || !privateStorage(st) {
 		return empty, nil, errors.New("use an existing private -data directory (0700)")
+	}
+	db, err := os.Lstat(filepath.Join(dir, "mailbox.db"))
+	if err == nil {
+		if !db.Mode().IsRegular() || !privateStorage(db) {
+			return empty, nil, errors.New("unsafe mailbox.db file or permissions")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return empty, nil, errors.New("cannot inspect mailbox.db")
 	}
 	raw, err := readFile(c.pairs, 16<<10, true)
 	if err != nil {
