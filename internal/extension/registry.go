@@ -48,7 +48,7 @@ type Registry struct {
 var commandName = regexp.MustCompile(`^/[a-z][a-z0-9_-]{0,31}$`)
 
 // Include aliases and commands unavailable on the current screen.
-var reserved = strings.Fields("/accept /addr /advanced /avatar /cancel /chat /chats /color /confirm /connect /contacts /decline /disconnect /earlier /exit /export /files /forget /friends /help /history /home /invite /lan /latest /leave /local /lock /relay /members /edit /recall /delete /deletefile /star /unstar /stars /thread /react /mention /pin /mute /readers /unread /burn /device /mirror /diag /paste /queue /autolock /code /codeconfirm /codecancel /codefile /copy /ai /background /name /notify /quit /read /remember /reply /room /rooms /search /send /status /settings /tail /trust /view /wifi")
+var reserved = strings.Fields("/accept /addr /advanced /avatar /cancel /chat /chats /color /confirm /connect /contacts /decline /disconnect /earlier /exit /export /files /forget /friends /help /history /home /invite /lan /latest /leave /local /lock /relay /members /edit /recall /delete /deletefile /star /unstar /stars /thread /react /mention /pin /mute /readers /unread /burn /device /mirror /diag /paste /queue /autolock /code /codeconfirm /codecancel /codefile /copy /ai /background /name /notify /quit /read /remember /reply /room /rooms /search /send /status /settings /inbox /drafts /lang /tail /trust /view /wifi")
 
 func Reserved(name string) bool { return slices.Contains(reserved, name) }
 

@@ -24,6 +24,12 @@ Use the arrow keys and Enter to choose a mode. Type `/` to browse commands, Tab 
 
 **Try it on one computer.** Run `chatcli -foreground` in each of two terminals. Choose **Local test** in both, select the other window, compare fingerprints, and press **Y** on both sides. Test identities and messages disappear when you close the sessions.
 
+## Conversation dashboard
+
+- Press **F4** at home or enter `/inbox` for a keyboard picker combining saved private chats and room slots. Use the arrows and Enter. Locked rooms show only their slot until unlocked in this terminal.
+- Use `/lang zh` or `/lang en` for Chinese or English navigation. Use `/settings save` to remember the language with notification and idle-lock preferences. Protocol commands and some technical messages stay in English.
+- In the interactive editor, ordinary unsent text is saved in the conversation’s encrypted database on refresh or exit. **F6** parks a draft so you can enter commands and restores it when the prompt is empty. Ctrl+U clears the current input. Home `/drafts` lists drafts in unlocked conversations. Slash commands, file paths in the transfer picker and passwords are excluded. Drafts stay on this device. A sudden shutdown may lose the last keystrokes.
+
 ## Private chat
 
 1. On both computers, choose **Private chat** and set a local passphrase. Each person keeps their own passphrase.

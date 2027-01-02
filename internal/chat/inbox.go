@@ -207,6 +207,9 @@ func (n *Client) forgetPrivate(id string) error {
 		if e != nil || !ok {
 			return e
 		}
+		if e := tx.Remove("draft/" + id); e != nil {
+			return e
+		}
 		if e := mailbox.Forget(tx, id); e != nil {
 			return e
 		}

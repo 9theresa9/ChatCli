@@ -55,6 +55,7 @@ type roomUI struct {
 
 func (u *roomUI) close() error {
 	u.editor.stopAI()
+	u.editor.flushDraft()
 	clear(u.editor.input[:cap(u.editor.input)])
 	clear(u.confirmation)
 	room := u.room
@@ -111,6 +112,23 @@ func (u *roomUI) refresh() {
 func (u *roomUI) exit() (tea.Model, tea.Cmd) { u.back = true; return u, tea.Quit }
 func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m := &u.editor
+	if u.room != nil && u.page == talking && !m.pathMode {
+		changed := u.snapshot.Self != m.draft.scope
+		m.bindDraft(u.room, u.snapshot.Self)
+		if key, ok := msg.(tea.KeyPressMsg); ok && changed && key.Code == tea.KeyEnter && m.draft.text != "" {
+			return u, nil
+		}
+		if m.draftKey(msg) {
+			return u, nil
+		}
+		defer func() {
+			if u.page == talking {
+				m.captureDraft()
+			} else {
+				m.flushDraft()
+			}
+		}()
+	}
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = v.Width
@@ -370,6 +388,9 @@ func (u *roomUI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				u.unlock()
 			} else {
 				u.enter(string(m.input))
+				if u.page == talking && u.note != "" && m.draft.scope != "" {
+					return u, nil
+				}
 			}
 			u.reset()
 			u.refresh()
@@ -513,7 +534,7 @@ func (u *roomUI) View() tea.View {
 	m := u.editor
 	s := u.snapshot
 	plain := m.plain
-	title := "  " + paint(plain, sky, "ChatCli") + fmt.Sprintf("    Room #%d", max(1, u.slot))
+	title := "  " + paint(plain, sky, "ChatCli") + fmt.Sprintf(m.idle.tr("    Room #%d", "    群聊 #%d"), max(1, u.slot))
 	if s.Name != "" {
 		title += "    " + s.Name
 	}
@@ -531,34 +552,34 @@ func (u *roomUI) View() tea.View {
 	case unlock, repeatPass:
 		prompt = "  Passphrase > "
 		if u.fresh {
-			add("Set a local history passphrase of at least 8 characters.")
-			add("Keep it private. A lost passphrase cannot be recovered.")
+			add(m.idle.tr("Set a local history passphrase of at least 8 characters.", "请设置至少 8 个字符的本地历史口令。"))
+			add(m.idle.tr("Keep it private. A lost passphrase cannot be recovered.", "请妥善保管，口令丢失无法恢复。"))
 		} else {
-			add("Enter your local passphrase to reopen your room.")
+			add(m.idle.tr("Enter your local passphrase to reopen your room.", "输入本机口令打开群聊。"))
 		}
 		if u.page == repeatPass {
 			add("Repeat to confirm")
 		}
-		add("Esc Back")
+		add(m.idle.tr("Esc Back", "Esc 返回"))
 		m.input = []rune(strings.Repeat("*", len(m.input)))
 	case action:
-		add("1   Create a room")
-		add("2   Join a room")
+		add(m.idle.tr("1   Create a room", "1   创建群聊"))
+		add(m.idle.tr("2   Join a room", "2   加入群聊"))
 		add("Other rooms: /rooms from home.")
-		add("Esc Back")
+		add(m.idle.tr("Esc Back", "Esc 返回"))
 	case naming:
 		prompt = "  Room name > "
 		add("Name your room and press Enter.")
 		add("Esc Cancel")
 	case connection:
-		add("1   Same Wi-Fi    Choose an adapter")
-		add("2   Local room    Use a separate -dir per window")
+		add(m.idle.tr("1   Same Wi-Fi    Choose an adapter", "1   同一无线网络    选择网卡"))
+		add(m.idle.tr("2   Local room    Use a separate -dir per window", "2   本机测试    各窗口单独指定 -dir"))
 		if s.Owner != "" {
-			add("3   Open offline  Read history or write messages")
+			add(m.idle.tr("3   Open offline  Read history or write messages", "3   离线打开    查看记录或写消息"))
 		}
 		add("")
 		if s.Owner == "" {
-			add("Esc Back")
+			add(m.idle.tr("Esc Back", "Esc 返回"))
 		} else {
 			add("Esc Lock and return home")
 		}
@@ -574,7 +595,7 @@ func (u *roomUI) View() tea.View {
 		if len(u.adapters) == 0 && u.note == "" {
 			add("No adapters found.")
 		}
-		add("Esc Back")
+		add(m.idle.tr("Esc Back", "Esc 返回"))
 	case pick:
 		add("You are " + chat.Nickname(s.Self))
 		if s.Owner == "" {
@@ -588,7 +609,7 @@ func (u *roomUI) View() tea.View {
 		for i, d := range s.Nearby {
 			add(fmt.Sprintf("%d   %s  %s", i+1, mini(plain, d.Color), chat.Nickname(d.ID)))
 		}
-		add("Esc Back")
+		add(m.idle.tr("Esc Back", "Esc 返回"))
 	case compare, removing:
 		if m.width < 42 || m.height < 16 {
 			return screen("Esc Back   Resize to 42 x 16 to verify.", false)
@@ -599,7 +620,7 @@ func (u *roomUI) View() tea.View {
 		add("Their fingerprint    " + chat.Nickname(u.target))
 		add(chat.Fingerprint(u.target))
 		add("")
-		add("Check both fingerprints before Y.")
+		add(m.idle.tr("Check both fingerprints before Y.", "按 Y 前请核对双方完整指纹。"))
 		prompt = "  Y Confirm   N Cancel   Esc Back"
 		if s.Owner == "" {
 			add("This owner will manage membership.")
@@ -643,7 +664,7 @@ func (u *roomUI) View() tea.View {
 		} else {
 			title += "    offline"
 		}
-		escape, hints := "Esc Lock", "F3 Members   PgUp History"
+		escape, hints := m.idle.tr("Esc Lock", "Esc 锁定"), m.idle.tr("F3 Members   PgUp History   F6 Draft", "F3 成员   PgUp 历史   F6 草稿")
 		if u.background {
 			escape = "Esc Background"
 		}

@@ -13,6 +13,9 @@ import (
 const adapterWarning = "Some adapters could not be listed. Check network settings."
 
 type launch struct {
+	destinations         []destination
+	selectedRow          int
+	target               string
 	idle                 *idleLock
 	alerts               *alerts
 	extensions           *extension.Registry
@@ -50,7 +53,7 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return l, nil
 	}
 	home := l.options == nil && !l.picking
-	if paste, ok := msg.(tea.PasteMsg); ok && home {
+	if paste, ok := msg.(tea.PasteMsg); ok && home && l.destinations == nil {
 		l.prompt = true
 		l.editor.insert(paste.Content)
 		return l, nil
@@ -61,6 +64,12 @@ func (l *launch) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if k.String() == "ctrl+c" || k.String() == "ctrl+d" {
 		return l, tea.Quit
+	}
+	if len(l.destinations) > 0 {
+		return l.inboxKey(k)
+	}
+	if home && !l.renaming && len(l.editor.input) == 0 && k.Code == tea.KeyF4 {
+		return l.route("/inbox")
 	}
 	if l.picking {
 		l.avatarKey(k)
@@ -210,6 +219,8 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 		return l, tea.Quit
 	}
 	switch name {
+	case "/inbox", "/drafts":
+		l.inbox(name == "/drafts")
 	case "/rooms":
 		l.notice = roomList(l.dir, l.owner, nil)
 	case "/chats", "/contacts":

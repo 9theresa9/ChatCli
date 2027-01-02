@@ -134,9 +134,17 @@ func (m *model) contactsView() tea.View {
 	} else if m.LAN() {
 		title, action = "Saved contacts  |  Wi-Fi on", "Pair a new device"
 	}
+	if m.idle != nil && m.idle.language == "zh" {
+		title, action = "联系人   无线网络关闭", "启用无线网络 / 配对设备"
+		if m.WiFiPaused() {
+			title, action = "联系人   无线网络已暂停", "先 /home 再 /lock 重置"
+		} else if m.LAN() {
+			title, action = "联系人   无线网络已启用", "配对新设备"
+		}
+	}
 	rows := []string{}
 	if len(m.list) == 0 {
-		rows = append(rows, "No paired contacts.")
+		rows = append(rows, m.idle.tr("No paired contacts.", "暂无已配对联系人。"))
 	}
 	width := max(1, m.width-1)
 	visible := max(1, m.height-6-len(rows))
@@ -145,9 +153,9 @@ func (m *model) contactsView() tea.View {
 		label := action
 		if i < len(m.list) {
 			p := m.list[i]
-			state := "offline"
+			state := m.idle.tr("offline", "离线")
 			if p.Online {
-				state = "online"
+				state = m.idle.tr("online", "在线")
 			}
 			if p.Unread > 0 {
 				state += fmt.Sprintf(" +%d", p.Unread)
@@ -172,7 +180,7 @@ func (m *model) contactsView() tea.View {
 	if m.overlay != "" {
 		rows = append(rows, strings.Split(ansi.Hardwrap(m.overlay, width, true), "\n")...)
 	}
-	hint := "Up/Dn  Enter open  Esc Back"
+	hint := m.idle.tr("Up/Dn  Enter open  Esc Back", "↑↓ 选择   Enter 打开   Esc 返回")
 	if width >= 62 && !m.LAN() {
 		hint += "   F2 Enable Wi-Fi for delivery"
 	}

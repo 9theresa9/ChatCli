@@ -63,6 +63,9 @@ func (l *launch) View() tea.View {
 	if w <= 0 || h <= 0 {
 		w, h = 80, 24
 	}
+	if len(l.destinations) > 0 {
+		return l.dashboard(w, h)
+	}
 	lines := make([]string, h)
 	idx := l.look.tint()
 	put := func(row int, text string) {
@@ -108,7 +111,7 @@ var companionNames = []string{"Ripple", "Berry", "Sprout", "Spark", "Violet", "M
 
 func (l *launch) welcome(w, h, i int) tea.View {
 	m := l.editor
-	m.console = &console{plain: l.plain}
+	m.console = &console{plain: l.plain, idle: l.idle}
 	m.width, m.height = w, h
 	tint := func(c int, s string) string { return paint(l.plain, c, s) }
 	if l.renaming {
@@ -127,9 +130,9 @@ func (l *launch) welcome(w, h, i int) tea.View {
 	}
 	name := tint(inks[i-1], ansi.Truncate(display, max(2, w-19), "..."))
 	title := tint(sky, "ChatCli")
-	status := "Offline"
+	status := l.idle.tr("Offline", "离线")
 	if l.background != nil {
-		status = "Unlocked"
+		status = l.idle.tr("Unlocked", "已解锁")
 	}
 	head := "  " + l.look.face(l.plain) + "  " + title + "  " + name
 	if ansi.StringWidth(head)+len(status)+2 < w {
@@ -159,19 +162,21 @@ func (l *launch) welcome(w, h, i int) tea.View {
 			case 2:
 				line += "    " + name + "   " + tint(muted, status)
 			case 3:
-				line += "    " + tint(muted, "Chat over Wi-Fi")
+				line += "    " + tint(muted, l.idle.tr("Chat over Wi-Fi", "局域网加密聊天"))
 			}
 			rows = append(rows, line)
 		}
 	}
-	if l.help {
-		rows = append(rows, "", "  /wifi Private chat    /rooms List   /room N Open or create", "  /local Local test     /avatar Change avatar", "  /name Rename your companion", "  "+notifyHelp, "  /advanced Tools       /quit Quit")
+	if l.help && l.idle != nil && l.idle.language == "zh" {
+		rows = append(rows, "/chats 私聊 · /rooms 群列表 · /room N 打开群", "/inbox 全部会话 · /drafts 草稿 · /lang en 切换英文", "/settings 设置 · /notify 通知 · /autolock 自动锁定", "/name 昵称 · /avatar 头像 · /quit 退出")
+	} else if l.help {
+		rows = append(rows, "/inbox · /drafts · /lang zh · /settings", "  /wifi Private chat    /rooms List   /room N Open or create", "  /local Local test     /avatar Change avatar", "  /name Rename your companion", "  "+notifyHelp, "  /advanced Tools       /quit Quit")
 	}
 	if l.notice != "" {
 		rows = append(rows, "")
 		rows = append(rows, strings.Split(ansi.Hardwrap("  "+l.notice, max(1, w-1), true), "\n")...)
 	}
-	footer := "Esc Back   Enter  Chat options"
+	footer := l.idle.tr("Esc Back   Enter  Chat options   F4 Inbox", "Esc 返回   Enter 选择聊天   F4 全部会话")
 	if l.background != nil {
 		footer = "Esc Back   " + inboxStatus(l.background) + "   /lock"
 	}

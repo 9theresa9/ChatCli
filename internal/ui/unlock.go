@@ -89,6 +89,9 @@ func (p *privatePrompt) view(l *launch) tea.View {
 	} else if p.fresh {
 		label = setupLabel
 	}
+	if l.idle != nil && l.idle.language == "zh" {
+		label = map[string]string{unlockLabel: "输入私聊历史口令解锁", repeatLabel: "再次输入口令", setupLabel: "设置私聊历史口令（至少 8 个字符）。丢失后无法找回。"}[label]
+	}
 	rows := strings.Split(ansi.Hardwrap(label, max(1, l.width-1), true), "\n")
 	if l.hosted {
 		rows = append(rows, strings.Split(ansi.Hardwrap("Private chat stays active after closing. /lock to lock. Run chatcli stop to shut down.", max(1, l.width-1), true), "\n")...)
@@ -98,7 +101,7 @@ func (p *privatePrompt) view(l *launch) tea.View {
 	}
 	mask := []rune(strings.Repeat("*", utf8.RuneCount(p.input)))
 	m := model{console: &console{plain: l.plain}, input: mask, pos: len(mask), width: l.width, height: l.height}
-	return compose(&m, "Private history   Esc Back", rows, "Passphrase > ")
+	return compose(&m, l.idle.tr("Private history   Esc Back", "私聊历史   Esc 返回"), rows, l.idle.tr("Passphrase > ", "口令 > "))
 }
 func (p *privatePrompt) insert(text string) {
 	if text == "" {
