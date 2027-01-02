@@ -109,10 +109,17 @@ func TestAssistantCancel(t *testing.T) {
 	if m.askAI("/ai summary confirm deepseek", "room", h) != nil || h.reads != 1 {
 		t.Fatal("duplicate request")
 	}
-	m.askAI("/ai cancel", "room", h)
+	m.askAI("/ai   cancel", "room", h)
+	if m.cancelAI != nil {
+		t.Fatal("request still active")
+	}
 	status := m.overlay
 	m.finishAI(cmd().(aiResult), "room")
 	if m.overlay != status || m.aiJob != nil || m.cancelAI != nil {
 		t.Fatal("stale result")
+	}
+	m.askAI("/ai cancel", "room", h)
+	if m.overlay != "No AI request running." {
+		t.Fatal(m.overlay)
 	}
 }

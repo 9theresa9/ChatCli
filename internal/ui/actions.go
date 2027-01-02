@@ -219,7 +219,11 @@ type aiResult struct {
 }
 
 func (m *model) askAI(line, scope string, c conversation) tea.Cmd {
-	if line == "/ai cancel" {
+	if fields := strings.Fields(line); len(fields) == 2 && fields[0] == "/ai" && fields[1] == "cancel" {
+		if m.cancelAI == nil {
+			m.overlay = "No AI request running."
+			return nil
+		}
 		m.stopAI()
 		m.overlay = "AI stopped. Already shared data cannot be recalled."
 		return nil

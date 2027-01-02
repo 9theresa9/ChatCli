@@ -66,16 +66,25 @@ func (p process) Complete(ctx context.Context, prompt Prompt) (string, error) {
 	cmd := p.command(ctx, prompt)
 	var out output
 	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	// A writer error can also make the child exit with a broken pipe.
+	if out.tooLong {
+		return "", ErrResponse
+	}
+	if err != nil {
 		return "", ErrUnavailable
 	}
 	return out.String(), nil
 }
 
-type output struct{ strings.Builder }
+type output struct {
+	strings.Builder
+	tooLong bool
+}
 
 func (out *output) Write(b []byte) (int, error) {
 	if len(b) > 8192-out.Len() {
+		out.tooLong = true
 		return 0, ErrResponse
 	}
 	return out.Builder.Write(b)

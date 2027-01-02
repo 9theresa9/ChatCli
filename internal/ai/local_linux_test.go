@@ -32,3 +32,10 @@ func TestProcessBoundary(t *testing.T) {
 		t.Fatal(s, err)
 	}
 }
+
+func TestProcessOversizedOutput(t *testing.T) {
+	s, err := Run(t.Context(), process{exe: "/bin/cat"}, Prompt{"input", strings.Repeat("x", 8192)})
+	if s != "" || err != ErrResponse {
+		t.Fatal("misclassified oversized response", err)
+	}
+}
