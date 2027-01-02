@@ -156,3 +156,50 @@ func TestRoomMaintenanceDoesNotExpire(t *testing.T) {
 		t.Fatal("maintenance expired row")
 	}
 }
+
+func TestProtectedBookMigration(t *testing.T) {
+	dir := t.TempDir()
+	pass := []byte("test passphrase")
+	other, _, err := identity.Simulation()
+	checkRoom(t, err)
+	legacy := filepath.Join(dir, "profile.json")
+	raw := []byte(`{"Color":8,"Friends":{"` + other.Self.String() + `":{"Alias":"sensitive-alias","Color":1}}}`)
+	// Install a pre-upgrade private store and its original profile.
+	_, key, err := identity.Simulation()
+	checkRoom(t, err)
+	meta, err := crypto.MarshalPrivateKey(key)
+	checkRoom(t, err)
+	path := filepath.Join(dir, "private.db")
+	s, err := history.Create(path, pass, meta)
+	checkRoom(t, err)
+	checkRoom(t, s.Close())
+	checkRoom(t, os.WriteFile(legacy, raw, 0600))
+	checkRoom(t, os.WriteFile(filepath.Join(dir, "companion.name"), []byte("PrivateName"), 0600))
+	if _, err := Open(Config{Dir: dir, Pass: []byte("wrong password")}); err == nil {
+		t.Fatal("accepted invalid passphrase")
+	}
+	if data, _ := os.ReadFile(legacy); !bytes.Equal(data, raw) {
+		t.Fatal("locked migration")
+	}
+	for range 2 {
+		c, err := Open(Config{Dir: dir, Pass: pass})
+		checkRoom(t, err)
+		if c.DisplayName() != "PrivateName" || c.Snapshot().Friends[other.Self.String()].Alias != "sensitive-alias" {
+			t.Fatal("lost contacts")
+		}
+		checkRoom(t, c.Shutdown())
+		for _, file := range []string{legacy, path} {
+			data, err := os.ReadFile(file)
+			checkRoom(t, err)
+			if bytes.Contains(data, []byte("sensitive-alias")) || bytes.Contains(data, []byte("PrivateName")) {
+				t.Fatal("plaintext contact")
+			}
+		}
+		// Simulate an interruption after committing the sealed snapshot.
+		checkRoom(t, os.WriteFile(legacy, raw, 0600))
+	}
+	checkRoom(t, os.WriteFile(legacy, bytes.ReplaceAll(raw, []byte("sensitive-alias"), []byte("modified")), 0600))
+	if _, err := Open(Config{Dir: dir, Pass: pass}); err == nil {
+		t.Fatal("replaced encrypted contacts with legacy file")
+	}
+}

@@ -91,6 +91,9 @@ func openPrivate(dir string, pass []byte) (*history.Store, *identity.Book, crypt
 			return nil, nil, nil, errors.New("Cannot remove old plaintext device key. Check directory permissions.")
 		}
 	}
+	if err := book.Protect(s); err != nil {
+		return nil, nil, nil, err
+	}
 	ok = true
 	return s, book, key, nil
 }
@@ -123,4 +126,55 @@ func legacyKey(path string) ([]byte, error) {
 		return nil, history.ErrLocked
 	}
 	return raw, nil
+}
+
+// Retire the old shared label only after it is recoverable from private.db.
+// A conflicting file must never replace an authenticated display name.
+func privateName(dir string, s *history.Store) (string, error) {
+	var name string
+	if err := s.View(func(tx *history.Tx) error { _, err := tx.Get("identity/name", &name); return err }); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "companion.name")
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return name, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 96 {
+		return "", errors.New("Invalid local name file. Check storage.")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 97))
+	if err != nil || int64(len(raw)) != info.Size() || !validLabel(string(raw)) || name != "" && name != string(raw) {
+		return "", errors.New("Conflicting display name. Check companion.name.")
+	}
+	name = string(raw)
+	if err := s.Update(func(tx *history.Tx) error { return tx.Put("identity/name", name) }); err != nil {
+		return "", err
+	}
+	if err := os.Remove(path); err != nil {
+		return "", errors.New("Could not remove legacy display name.")
+	}
+	return name, nil
+}
+
+func (n *Client) DisplayName() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.name
+}
+
+func (n *Client) SaveName(name string) error {
+	if !validLabel(name) || n.vault == nil {
+		return ErrHistoryLocked
+	}
+	if err := n.vault.Update(func(tx *history.Tx) error { return tx.Put("identity/name", name) }); err != nil {
+		return err
+	}
+	n.SetName(name)
+	return nil
 }

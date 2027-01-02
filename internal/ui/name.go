@@ -70,12 +70,17 @@ func (l *launch) rename(name string) {
 		l.notice = "Use 1 to 24 printable characters."
 		return
 	}
-	if storeName(l.dir, name) != nil {
+	if l.background != nil {
+		if l.background.SaveName(name) != nil {
+			l.notice = "Could not save your encrypted name."
+			return
+		}
+	} else if _, err := os.Lstat(filepath.Join(l.dir, "private.db")); !os.IsNotExist(err) {
+		l.notice = "Unlock private chat before changing your name."
+		return
+	} else if storeName(l.dir, name) != nil {
 		l.notice = "Could not save your local name."
 		return
-	}
-	if l.background != nil {
-		l.background.SetName(name)
 	}
 	l.companion = name
 	l.renaming = false

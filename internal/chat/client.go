@@ -67,6 +67,16 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	if err != nil {
 		return nil, err
 	}
+	if vault != nil {
+		name, e := privateName(dir, vault)
+		if e != nil {
+			vault.Close()
+			return nil, e
+		}
+		if name != "" {
+			cfg.Name = name
+		}
+	}
 	makeTransport := network.NewMailbox
 	if cfg.Simulation {
 		makeTransport = network.New

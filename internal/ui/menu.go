@@ -258,6 +258,7 @@ func (l *launch) route(name string) (tea.Model, tea.Cmd) {
 
 func (l *launch) finishLock(err error) {
 	l.background = nil
+	l.companion = loadName(l.dir)
 	l.owner.set(nil)
 	l.notice = "Private history locked."
 	if err != nil {
