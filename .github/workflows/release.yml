@@ -31,6 +31,8 @@ jobs:
             for arch in amd64 arm64; do
               GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false \
                 -o "dist/chatcli-$os-$arch$suffix" .
+              GOOS="$os" GOARCH="$arch" go build -trimpath -buildvcs=false \
+                -o "dist/chatcli-mailbox-$os-$arch$suffix" ./cmd/chatcli-mailbox
             done
           done
           cd dist
