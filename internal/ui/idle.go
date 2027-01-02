@@ -20,6 +20,13 @@ type idleLock struct {
 
 func (p *idleLock) command(line string) (string, bool) {
 	f := strings.Fields(line)
+	if p != nil && len(f) > 0 && f[0] == "/lang" {
+		if len(f) != 2 || (f[1] != "zh" && f[1] != "en") {
+			return "/lang zh | /lang en", true
+		}
+		p.language = f[1]
+		return p.tr("English · /settings save to remember", "中文 · /settings save 保存设置"), true
+	}
 	if len(f) > 0 && f[0] == "/settings" {
 		return p.settings(f), true
 	}
@@ -87,3 +94,10 @@ func (a *launcher) watchIdle(cmd tea.Cmd) tea.Cmd {
 }
 
 func (a *launcher) Init() tea.Cmd { return a.watchIdle(a.launch.Init()) }
+
+func (p *idleLock) tr(en, zh string) string {
+	if p != nil && p.language == "zh" {
+		return zh
+	}
+	return en
+}

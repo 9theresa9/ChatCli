@@ -267,10 +267,16 @@ func run(o Options, l *launch) error {
 		m.add(u.welcome())
 		m.add("/help  /friends  /local  /exit")
 	}
+	if l.target != "" && n.SelectPeer(l.target) {
+		m.contactPage = contactThread
+		m.refreshInbox()
+		m.bindDraft(n, l.target)
+	}
 	m.stop = make(chan struct{})
 	defer close(m.stop)
 	defer m.stopAI()
 	err = o.show(m)
+	m.flushDraft()
 	if m.lock {
 		if o.session != nil {
 			err = errors.Join(err, o.session.Close())
@@ -325,6 +331,7 @@ func (u *console) lines() error {
 }
 
 type model struct {
+	draft        draftState
 	shown        []chat.DirectRow
 	shownPeer    string
 	cancelAI     context.CancelFunc
@@ -393,6 +400,26 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.lock || m.console != nil && m.idle.event(msg) {
 		m.lock = true
 		return m, tea.Quit
+	}
+	if m.console != nil && m.Client != nil && m.Persistent() && (m.easy == nil || m.easy.stage == chatting) && m.picker == nil {
+		scope := m.Focus()
+		changed := scope != m.draft.scope
+		m.bindDraft(m.Client, scope)
+		if key, ok := msg.(tea.KeyPressMsg); ok && changed && key.Code == tea.KeyEnter && m.draft.text != "" {
+			return m, nil
+		}
+		if m.draftKey(msg) {
+			return m, nil
+		}
+		if !m.pathMode {
+			defer func() {
+				if next := m.Focus(); next != scope {
+					m.bindDraft(m.Client, next)
+				} else {
+					m.captureDraft()
+				}
+			}()
+		}
 	}
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -545,7 +572,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.Persistent() {
 				m.history = nil
 				m.overlay = ""
-				m.add(m.Send(unescape(line)))
+				if err := m.SendTo(m.draft.scope, unescape(line)); err != "" {
+					m.add(err)
+					if m.draft.scope != "" {
+						m.insert(line)
+					}
+				}
 				m.refreshInbox()
 			} else if m.easy != nil {
 				line = unescape(line)
@@ -588,9 +620,9 @@ func (m *model) View() tea.View {
 	if m.easy != nil && m.easy.stage != chatting {
 		return screen(m.panel(), m.easy.stage == browse)
 	}
-	state := "offline"
+	state := m.idle.tr("offline", "离线")
 	if s := m.Current(); s != nil {
-		state = "online #" + suffix(s.ID)
+		state = m.idle.tr("online #", "在线 #") + suffix(s.ID)
 	}
 	title := "ChatCli  " + m.doll(m.Snapshot().Color) + "  " + state + "  |  " + m.mode() + "  /help"
 	if m.Client != nil && m.Persistent() {
@@ -612,9 +644,9 @@ func (m *model) View() tea.View {
 	}
 	width := max(1, m.width-1)
 	rows := strings.Split(ansi.Hardwrap(m.transcript+"\n"+strings.Join(m.history, "\n"), width, true), "\n")
-	status := "Esc Back   Enter to send   // Send a slash"
+	status := m.idle.tr("Esc Back   Enter to send   // Send a slash   F6 Draft", "Esc 返回   Enter 发送   // 发送斜杠   F6 暂存或恢复草稿")
 	if m.easy != nil && m.Persistent() && !m.LAN() {
-		status = "Esc Back   F2 Enable Wi-Fi   Local only - messages queue until connected"
+		status = m.idle.tr("Esc Back   F2 Enable Wi-Fi   Local only - messages queue until connected", "Esc 返回   F2 启用无线网络   消息将在连接后发送   F6 草稿")
 		if note := m.RelayHint(); note != "" {
 			status = "Esc Back   F2 Enable Wi-Fi   " + note
 		}

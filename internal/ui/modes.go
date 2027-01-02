@@ -125,16 +125,25 @@ func (l *launch) modeView(w, h, i int, display string) tea.View {
 		}
 	}
 	put(line, " "+accent(strings.Repeat(bar, max(0, w-3))))
-	put(question, "  "+accent("How would you like to chat?"))
-	mode := modes[l.mode]
+	put(question, "  "+accent(l.idle.tr("How would you like to chat?", "选择聊天方式")))
+	options := modes
+	if l.idle != nil && l.idle.language == "zh" {
+		options = []chatMode{
+			{label: "私聊", command: "/chats", description: [2]string{"打开已保存的会话，离线也可以写消息。", "启用无线网络后自动投递。"}},
+			{label: "群聊", command: "/room", description: [2]string{"每个群使用独立密钥与加密历史。", "使用本机口令解锁。"}},
+			{label: "本地测试", command: "/local", description: [2]string{"在同一台电脑打开两个窗口试聊。", "不保留记录，无需网络。"}},
+		}
+		keys = "↑↓ 选择   Enter 确认   F4 全部会话   Esc 命令"
+	}
+	mode := options[l.mode]
 	desc := mode.description
-	if w < 60 {
+	if w < 60 && mode.compact[0] != "" {
 		desc = mode.compact
 	}
 	for n, s := range desc {
 		put(details+n, "  "+s)
 	}
-	for n, item := range modes {
+	for n, item := range options {
 		label := "  " + fmt.Sprintf("%-17s", item.label)
 		if n == l.mode {
 			label = accent(mark + fmt.Sprintf("%-17s", item.label))
