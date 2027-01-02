@@ -147,14 +147,18 @@ func privateName(dir string, s *history.Store) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	opened, statErr := f.Stat()
 	raw, err := io.ReadAll(io.LimitReader(f, 97))
-	if err != nil || int64(len(raw)) != info.Size() || !validLabel(string(raw)) || name != "" && name != string(raw) {
+	closeErr := f.Close()
+	if statErr != nil || !os.SameFile(info, opened) || err != nil || closeErr != nil || int64(len(raw)) != info.Size() || !validLabel(string(raw)) || name != "" && name != string(raw) {
 		return "", errors.New("Conflicting display name. Check companion.name.")
 	}
 	name = string(raw)
 	if err := s.Update(func(tx *history.Tx) error { return tx.Put("identity/name", name) }); err != nil {
 		return "", err
+	}
+	if current, err := os.Lstat(path); err != nil || !os.SameFile(info, current) {
+		return "", errors.New("Local display name changed during migration.")
 	}
 	if err := os.Remove(path); err != nil {
 		return "", errors.New("Could not remove legacy display name.")

@@ -142,6 +142,12 @@ func TestRelayWindow(t *testing.T) {
 	}
 	checkRoom(t, a.Delete(1))
 	rows, _, e = a.outgoing(id, 64, &c)
+	if e != nil || len(rows) != 1 || rows[0].Number != 65 {
+		t.Fatal("head deletion must not move later positions", e)
+	}
+	// A gap inside the queue still moves the next cursor.
+	checkRoom(t, a.Delete(3))
+	rows, _, e = a.outgoing(id, 64, &c)
 	if e != nil || len(rows) != 0 || c.text != 0 {
 		t.Fatal("compaction", e)
 	}

@@ -12,8 +12,9 @@ import (
 type actionItem struct{ name, description string }
 
 var homeActions = []actionItem{
+	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Open or create slot N"}, {"/rooms", "List saved rooms"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/chats", "Saved contacts"}, {"/lock", "Lock private chats"}, {"/notify", notifyHelp}, {"/autolock", "Idle minutes or 0 to turn off"},
 	{"/settings", "save or reset startup preferences"},
-	{"/wifi", "Private Wi-Fi chat"}, {"/room", "Open or create slot N"}, {"/rooms", "List saved rooms"}, {"/local", "Local test"}, {"/advanced", "Advanced mode"}, {"/avatar", "Change avatar"}, {"/name", "Rename your companion"}, {"/help", "Show help"}, {"/chats", "Saved contacts"}, {"/lock", "Lock private chats"}, {"/notify", notifyHelp}, {"/autolock", "Idle minutes or 0 to turn off"}, {"/quit", "Quit ChatCli"},
+	{"/quit", "Quit ChatCli"},
 }
 var chatActions = []actionItem{{"/settings", "save or reset startup preferences"}, {"/paste", "Clipboard image preview"}, {"/queue", "Queued files"}, {"/deletefile", "N or all, then confirm"}, {"/send", "Send a file or picture"}, {"/reply", "Quote N and send a message"}, {"/search", "Search local history"}, {"/notify", notifyHelp}, {"/confirm", "Send previewed offer"}, {"/accept", "Accept file by number"}, {"/decline", "Decline file by number"}, {"/cancel", "Cancel transfer"}, {"/files", "Browse saved files"}, {"/view", "Preview image N"}, {"/export", "Export plaintext copy N"}, {"/home", "Go home"}, {"/help", "Show help"}, {"/quit", "Quit ChatCli"}}
 var advancedActions = append([]actionItem{
