@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	"github.com/9theresa9/ChatCli/internal/history"
 )
@@ -71,6 +72,7 @@ type call struct {
 // The caller owns cancellation. Only the established peer's mail loop
 // reads or mutates the partial request, response and sequence counters.
 type Link struct {
+	closeOnce         sync.Once
 	calls             chan *call
 	closed            chan struct{}
 	seq               uint64
@@ -83,7 +85,7 @@ type Link struct {
 func NewLink(self, peer string) *Link {
 	return &Link{self: self, peer: peer, calls: make(chan *call, 1), closed: make(chan struct{})}
 }
-func (l *Link) Close() { close(l.closed) }
+func (l *Link) Close() { l.closeOnce.Do(func() { close(l.closed) }) }
 
 func (l *Link) Do(ctx context.Context, other, op string, item Item) ([]Item, error) {
 	if err := ctx.Err(); err != nil {

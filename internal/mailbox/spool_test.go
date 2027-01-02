@@ -135,6 +135,7 @@ func TestLinkCancellationAndFraming(t *testing.T) {
 		t.Fatal(err)
 	}
 	link.Close()
+	link.Close()
 	if _, err := link.Do(t.Context(), other, "list", Item{}); !errors.Is(err, ErrOffline) {
 		t.Fatal(err)
 	}
