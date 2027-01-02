@@ -124,7 +124,7 @@ func TestRelay(t *testing.T) {
 	q.Signature, _ = b.Sign.Sign(q.signed())
 	body, _ := json.Marshal(q)
 	for _, code := range []int{200, 403} {
-		res, e := b.HTTP.Post(b.Origin+"/v1", "application/json", bytes.NewReader(body))
+		res, e := server.Client().Post(b.Origin+"/v1", "application/json", bytes.NewReader(body))
 		if e != nil {
 			t.Fatal(e)
 		}

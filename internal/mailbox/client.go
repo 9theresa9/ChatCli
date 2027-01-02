@@ -5,16 +5,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"github.com/libp2p/go-libp2p/core/crypto"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
+
+	"github.com/libp2p/go-libp2p/core/crypto"
 )
 
 const maxWire = 12 << 20
@@ -32,24 +29,29 @@ func (r request) signed() []byte {
 	b, _ := json.Marshal(r)
 	return append([]byte("ChatCli/mailbox/1/request/"), b...)
 }
-func Endpoint(origin string) bool {
-	u, e := url.Parse(origin)
-	return e == nil && len(origin) <= 256 && u.Scheme == "https" && u.Hostname() != "" && origin == "https://"+u.Host && u.User == nil
+
+// HTTPClient must honor the request context and enforce HTTPS without redirects.
+type HTTPClient interface {
+	Do(*http.Request) (*http.Response, error)
 }
 
 type Remote struct {
 	Origin, Self, Peer string
 	Sign               crypto.PrivKey
-	HTTP               *http.Client
+	HTTP               HTTPClient
 }
 
-func NewTransport() *http.Client {
-	t := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}, DisableCompression: true, IdleConnTimeout: 20 * time.Second}
-	return &http.Client{Transport: t, Timeout: 25 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-}
 func (c Remote) Do(ctx context.Context, op string, item Item) ([]Item, error) {
 	if !Endpoint(c.Origin) {
-		return nil, errors.New("invalid HTTPS mailbox address")
+		return nil, ErrEndpoint
+	}
+	if c.HTTP == nil || c.Sign == nil {
+		return nil, ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	var salt [16]byte
 	rand.Read(salt[:])
@@ -69,14 +71,17 @@ func (c Remote) Do(ctx context.Context, op string, item Item) ([]Item, error) {
 	}
 	res, e := c.HTTP.Do(q)
 	if e != nil {
-		return nil, errors.New("mailbox unavailable or TLS check failed")
+		return nil, transportError(ctx, e)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("mailbox HTTP %d", res.StatusCode)
+		return nil, HTTPError(res.StatusCode)
 	}
 	b, e := io.ReadAll(io.LimitReader(res.Body, maxWire+1))
-	if e != nil || len(b) > maxWire {
+	if e != nil {
+		return nil, transportError(ctx, e)
+	}
+	if len(b) > maxWire {
 		return nil, ErrInvalid
 	}
 	var reply struct {
