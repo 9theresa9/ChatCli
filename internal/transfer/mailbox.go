@@ -13,8 +13,8 @@ import (
 // post-consent offer has not yet been durably hosted.
 func (h *Hub) MailUpload(first int) (Packet, []byte, error) {
 	h.mu.Lock()
-	j := h.active
-	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.number <= first || j.clearFailed || j.uploading || len(j.peers) > 0 || j.hosted != 0 || time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
+	j := h.outgoing()
+	if !h.durable() || j == nil || !j.confirmed || j.number <= first || j.clearFailed || j.uploading || len(j.peers) > 0 || j.hosted != 0 || time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
 		h.mu.Unlock()
 		return Packet{}, nil, nil
 	}
@@ -38,8 +38,8 @@ func (h *Hub) MailUpload(first int) (Packet, []byte, error) {
 func (h *Hub) MailResult(id, state string, expiry int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	j := h.active
-	if !h.durable() || j == nil || j.incoming || !j.confirmed || j.offer.ID != id {
+	j := h.outgoing()
+	if !h.durable() || j == nil || !j.confirmed || j.offer.ID != id {
 		return nil
 	}
 	switch state {
@@ -69,8 +69,12 @@ func (h *Hub) MailResult(id, state string, expiry int64) error {
 		}
 		delete(j.peers, l)
 	}
-	if err := h.clearOffer(); err != nil {
+	if err := h.clearOffer(j); err != nil {
 		return err
+	}
+	if j != h.active {
+		h.active.parked = nil
+		return nil
 	}
 	h.active = nil
 	h.note = "File: " + state
@@ -111,7 +115,7 @@ func (h *Hub) MailOffer(ctx context.Context, p Packet) (string, error) {
 	if answer, err := h.decision(p.ID); err != nil || answer != "" {
 		return answer, err
 	}
-	if j := h.active; j != nil {
+	if j := h.active; j != nil && !j.canPark(nil) {
 		if j.incoming && j.remote != nil && j.matchesOffer(p) && j.confirmed {
 			return "accept", nil
 		}
@@ -174,8 +178,11 @@ func (h *Hub) ClearMailPreview() {
 func (h *Hub) EndUpload(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if j := h.active; j != nil && j.offer.ID == id {
+	if j := h.outgoing(); j != nil && j.offer.ID == id {
 		j.uploading = false
+		if j != h.active {
+			return
+		}
 		// A link may have attached during the upload. Resume immediately
 		// on failure, or let Next pick up a successfully hosted offer later.
 		now := time.Now()

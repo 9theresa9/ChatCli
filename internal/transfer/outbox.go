@@ -17,6 +17,15 @@ type queuedFile struct {
 }
 
 func (h *Hub) durable() bool { return h.vault != nil && !h.group && h.scope != "" }
+
+// The outgoing slot survives an incoming invitation. Caller holds h.mu.
+func (h *Hub) outgoing() *job {
+	if j := h.active; j != nil && j.incoming {
+		return j.parked
+	}
+	return h.active
+}
+
 func (h *Hub) restore() error {
 	if !h.durable() {
 		return nil
@@ -81,12 +90,12 @@ func (h *Hub) load(j *job) bool {
 }
 
 // A failed deletion must not make a terminal offer eligible for retry.
-func (h *Hub) clearOffer() error {
+func (h *Hub) clearOffer(j *job) error {
 	if !h.durable() {
 		return nil
 	}
 	err := h.vault.Update(func(tx *history.Tx) error { return tx.Remove("offer/" + h.scope) })
-	h.active.clearFailed = err != nil
+	j.clearFailed = err != nil
 	return err
 }
 

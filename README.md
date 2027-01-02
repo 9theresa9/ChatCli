@@ -67,6 +67,8 @@ Use these commands inside an unlocked private chat (including advanced and line 
 | `/search scope:all tickets` | From a room, include both rooms and the unlocked private archive. Unlock private chat first and return home with `/home`. |
 | `/reply 12 Let's take the early train` | Quote message #12 of the current conversation and send a reply. |
 
+Room sender filters use the display name recorded in new signed messages. Names are self-reported. Search older labels as plain text or use the author's device ID. Older clients may show a sender tag in the message.
+
 The default is `scope:current`. Supply a keyword, a sender or a date filter. Both ends of the range are inclusive. Dates use the entire local day. RFC3339 timestamps include a zone. Messages without a timestamp are excluded from date searches. Times come from device clocks.
 
 Use `from:me`, a full case-sensitive device ID, `from:#abcdefgh` for its last eight characters, a nickname, a private alias or a displayed sender name. Quote names containing spaces. Room names attached to messages are self-reported labels. Use full fingerprints to verify identity.
@@ -125,7 +127,7 @@ Press **PgUp** or **PgDn** to browse history. Use `/tail -n 50` for recent messa
 3. The recipient chooses `/accept 1` or `/decline 1` using the invitation number shown. Use `/cancel` to cancel a transfer.
 4. Browse saved items with `/files`. Preview a supported image with `/view 2`. **`/export 2` creates a plaintext copy** under `Exports`.
 
-Files must be 1 byte to 8 MiB. Private chat can queue one attachment per contact. Room transfers go only to online members who accept. Resend interrupted room transfers manually. PNG, JPEG, and GIF files must decode successfully and fit within 8,192 pixels per side and 8 million pixels total. GIF previews show the first frame.
+Files must be 1 byte to 8 MiB. Private chat can queue one attachment per contact. When both devices reconnect with queued files, answer the first invitation to let the other transfer proceed. Update both devices for this behavior. Room transfers go only to online members who accept. Resend interrupted room transfers manually. PNG, JPEG, and GIF files must decode successfully and fit within 8,192 pixels per side and 8 million pixels total. GIF previews show the first frame.
 
 ## Privacy and backups
 

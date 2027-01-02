@@ -27,7 +27,9 @@ type consent struct {
 	Ready        bool
 }
 type subscription struct {
-	http *http.Client
+	// Only the serial dispatcher advances this hint, reset on consent change.
+	readCursor uint64
+	http       *http.Client
 	consent
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -237,9 +239,11 @@ func (n *Client) dispatch() {
 			if s.ctx.Err() != nil {
 				continue
 			}
-			e := n.syncMailbox(id, *s)
+			round := *s
+			e := n.syncMailbox(id, &round)
 			o.mu.Lock()
 			if o.subs[id] == s {
+				s.readCursor = round.readCursor
 				if s.Ready {
 					s.status = "Mailbox enabled"
 				} else {

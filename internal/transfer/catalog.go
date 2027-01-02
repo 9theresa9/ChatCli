@@ -30,7 +30,9 @@ func (h *Hub) focusLocked(peer string) error {
 	if h.group || h.scope == peer {
 		return nil
 	}
-	if j := h.active; j != nil && (j.uploading || j.clearFailed || j.confirmed && (j.incoming || !h.durable())) {
+	out := h.outgoing()
+	if out != nil && (out.uploading || out.clearFailed) ||
+		h.active != nil && h.active.confirmed && (h.active.incoming || !h.durable()) {
 		return errors.New("Transfer busy. Finish or cancel before switching contacts.")
 	}
 	scope, active, note := h.scope, h.active, h.note

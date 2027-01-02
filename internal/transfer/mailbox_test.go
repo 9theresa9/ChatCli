@@ -359,3 +359,49 @@ func TestOfflineCancellationFailureBlocksRetry(t *testing.T) {
 		t.Fatal("failed cancellation attempted upload", err)
 	}
 }
+
+func TestCrossedHostedOffers(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := history.Create(filepath.Join(dir, "private.db"), []byte("test passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	h := Archived(dir, vault, false)
+	if err := h.Focus("peer"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "sample")
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	read, err := h.Prepare(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read()
+	h.Confirm()
+	out, _, err := h.MailUpload(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.MailResult(out.ID, "Queued", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	h.EndUpload(out.ID)
+	in := out
+	in.ID = strings.Repeat("c", 32)
+	if _, err = h.MailOffer(t.Context(), in); err != nil || !h.Incoming() {
+		t.Fatal("incoming offer blocked", err)
+	}
+	if err = h.MailResult(out.ID, "Delivered", 0); err != nil || !h.Incoming() {
+		t.Fatal("receipt displaced invitation", err)
+	}
+	h.Answer(1, false)
+	if h.active != nil {
+		t.Fatal("completed offer revived")
+	}
+	if got, e := h.MailOffer(t.Context(), in); e != nil || got != "cancel" {
+		t.Fatal("decision lost", got, e)
+	}
+}

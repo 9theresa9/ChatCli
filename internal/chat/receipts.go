@@ -169,6 +169,7 @@ func (r *Room) applyReceipts(id string, pg roomPage) error {
 func (r *Room) decorate(p *Post, pos int) error {
 	p.Number = pos
 	p.At, p.Text = splitStamp(p.Text)
+	_, p.Text = displayPost(p.Text)
 	if p.At == 0 || p.Author != r.self {
 		return nil
 	}

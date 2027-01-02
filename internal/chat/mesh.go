@@ -418,7 +418,9 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 		}
 		// Each data round already waits for the remote response. Keep
 		// heartbeat pacing for idle links, including unsolicited packets.
-		if page.File != nil || (incoming.File != nil && files != nil && files.Receiving()) {
+		// A full page is already paced by a round trip and durable ingest.
+		// Keep the same page, byte and verification budgets during catch-up.
+		if len(page.Posts) == roomBatch || len(incoming.Posts) == roomBatch && incoming.Next > page.Ack || page.File != nil || (incoming.File != nil && files != nil && files.Receiving()) {
 			delay = 2 * time.Millisecond
 		}
 		select {
@@ -428,6 +430,8 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 		}
 	}
 }
+
+const roomBatch = 4
 
 type roomPage struct {
 	Receipt, ReceiptAck *receipt         `json:",omitempty"`
@@ -450,7 +454,7 @@ func (r *Room) page(c net.Conn, id string, v uint64, cursor, ack int) (roomPage,
 		return roomPage{}, false
 	}
 	budget := 41000
-	for p.Next < r.store.Count() && len(p.Posts) < 4 && p.Next-cursor < 256 {
+	for p.Next < r.store.Count() && len(p.Posts) < roomBatch && p.Next-cursor < 256 {
 		m, e := r.read(p.Next)
 		if e != nil {
 			r.corrupt()
@@ -479,7 +483,7 @@ func (r *Room) ingest(c net.Conn, id string, v uint64, p roomPage) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l := r.meta.List
-	if r.damaged || p.Next < 0 || len(p.Posts) > 4 || r.peers[id] != c || v != l.Version || v != p.Version || !l.allows(id, v) {
+	if r.damaged || p.Next < 0 || len(p.Posts) > roomBatch || r.peers[id] != c || v != l.Version || v != p.Version || !l.allows(id, v) {
 		return false
 	}
 	for _, m := range p.Posts {

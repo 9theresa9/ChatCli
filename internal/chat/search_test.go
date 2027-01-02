@@ -104,7 +104,7 @@ func TestRoomSearchPages(t *testing.T) {
 	checkRoom(t, r.Create("sample"))
 	checkRoom(t, r.Send("Lee: oldest"))
 	for i := 0; i < searchLimit+1; i++ {
-		checkRoom(t, r.Send("Lee: note "+strings.Repeat("猫", 120)))
+		checkRoom(t, r.Send(RoomText("Lee", "note "+strings.Repeat("猫", 120))))
 	}
 	q := mustSearch(t, "note from:lee")
 	checkRoom(t, r.Search(q, 3))

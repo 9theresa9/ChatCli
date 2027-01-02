@@ -176,6 +176,12 @@ func (a *launcher) passwordKey(msg tea.Msg) tea.Cmd {
 				a.choice = 5
 				return tea.Quit
 			}
+			// Verify before run replaces the active client and releases its vault.
+			if p.choice == 3 && a.background != nil && !a.background.Resume(p.input) {
+				p.wipe()
+				p.note = "Wrong passphrase. Private chat is still running."
+				return nil
+			}
 			a.pass = bytes.Clone(p.input)
 			a.choice = p.choice
 			p.wipe()
