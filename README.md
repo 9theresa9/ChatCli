@@ -36,12 +36,23 @@ Open `/chats` and choose a saved contact even when they're offline. ChatCli save
 | Status | What it means |
 | --- | --- |
 | Pending | Your device saved the message. The recipient has not confirmed delivery. |
+| Queued | The optional mailbox reported saving the encrypted message. The recipient has not yet confirmed it. |
 | Delivered | The recipient's device confirmed that it saved the message. |
 | Read | The recipient explicitly marked the message as read, for example with `/read 12` for message 12. |
 
 Background delivery never marks a message as read. Older clients may not send receipts.
 
-**Direct delivery is the default.** No account or server is required. If your computer shuts down while a message is pending, delivery waits until both devices reconnect. The optional [experimental mailbox](docs/mailbox.md) is off by default. ChatCli provides no hosted service. Only when both devices opt in and a message shows **Queued** can the recipient retrieve it while your computer is off, for up to seven days.
+**Direct delivery is the default.** No account or server is required. If your computer shuts down while a message is pending, delivery waits until both devices reconnect. The optional [self-hosted encrypted mailbox](docs/mailbox.md) is off by default. ChatCli provides no hosted service. Only when both devices opt in and a message shows **Queued** can the recipient retrieve it while your computer is off, for up to seven days.
+
+### Offline delivery across networks
+
+Run `chatcli-mailbox` on a machine reachable by both devices over HTTPS. The [deployment guide](docs/mailbox.md) covers certificates, SPKI pins, device pairs and storage. The server needs its own TLS key and the two public device IDs from `/mailbox id`. Never give it a chat key or history passphrase.
+
+1. Pair directly, verify fingerprints and open the private conversation on both devices.
+2. On **both** devices enter `/mailbox on https://mail.example.org:8443 sha256/PIN`. Replace the origin and the entire pin with the administrator's verified values. The pin is optional and adds to normal certificate and hostname verification.
+3. Check `/mailbox` on each device for **Mailbox enabled** before disconnecting. After that, the clients can be on different networks and online at different times. Wait for **Queued** before powering down the sender. Unlock the recipient within seven days while the relay is available.
+
+Use `/mailbox off` on both devices to revoke consent. The relay can see authorized device relationships, timing and sizes. It cannot decrypt chat content. Group rooms and local test mode do not use the relay.
 
 ## Search and reply
 
@@ -135,7 +146,7 @@ To build from source with Go 1.26 or later, run `go build -trimpath -buildvcs=fa
 
 ## Building and extending ChatCli
 
-The **Release** workflow builds the main client with CGO disabled for Linux and Windows on amd64 and arm64. Manual runs upload a `chatcli` workflow artifact. Pushing a `v*` tag also publishes the four binaries and `SHA256SUMS.txt` to GitHub Releases. Verify the downloads with `sha256sum -c SHA256SUMS.txt` in the directory containing all four files. On Windows, compare `Get-FileHash .\chatcli-windows-amd64.exe -Algorithm SHA256` with its entry. On Linux, make the selected binary executable with `chmod +x`.
+The **Release** workflow builds the client and `chatcli-mailbox` with CGO disabled for Linux and Windows on amd64 and arm64. Manual runs upload a `chatcli` workflow artifact. Pushing a `v*` tag also publishes the eight binaries and `SHA256SUMS.txt` to GitHub Releases. Verify the downloads with `sha256sum -c SHA256SUMS.txt` in the directory containing all eight binaries. On Windows, compare `Get-FileHash .\chatcli-windows-amd64.exe -Algorithm SHA256` with its entry. On Linux, make the selected binary executable with `chmod +x`.
 
 For trusted, compiled-in extensions, create one [extension.Registry](internal/extension/registry.go) per session and set `ui.Options.Extensions` in `main.go` before dispatch to foreground or background mode. Check registration errors at startup.
 
