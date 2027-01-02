@@ -35,13 +35,21 @@ type exchange struct {
 	key   crypto.PrivKey
 	link  relayTransport
 	files *transfer.Hub
+	vault *history.Store
 }
 
 func (x exchange) send(l letter, data []byte) (int64, error) {
 	tag := l.tag(x.Keys.Remote)
 	plain := encoded(l)
 	defer clear(plain)
-	i, e := x.Keys.Seal(x.key, x.self, x.peer, tag, plain, data)
+	r := x.copyFor(l.Kind, l.ID)
+	if r.Done {
+		return 0, mailbox.ErrInvalid
+	}
+	if r.Expiry == 0 {
+		r.Expiry = time.Now().Add(mailbox.Lifetime).Unix()
+	}
+	i, e := x.Keys.SealUntil(x.key, x.self, x.peer, tag, plain, data, r.Expiry)
 	if e != nil {
 		return 0, e
 	}
@@ -51,6 +59,13 @@ func (x exchange) send(l letter, data []byte) (int64, error) {
 	}
 	if len(items) != 1 || items[0].ID != tag || !items[0].Verify(x.self, x.peer) {
 		return 0, mailbox.ErrInvalid
+	}
+	if x.Second != "" {
+		r.Expiry = min(r.Expiry, items[0].Expiry)
+		r.Copies |= x.slot
+		if err := x.saveCopy(r); err != nil {
+			return 0, err
+		}
 	}
 	return items[0].Expiry, nil
 }
@@ -68,7 +83,7 @@ func (n *Client) syncMailbox(id string, s *subscription, link *mailbox.Link) err
 	if files == nil {
 		return denied
 	}
-	x := exchange{s, id, n.Self(), n.office.key, link, files}
+	x := exchange{s, id, n.Self(), n.office.key, link, files, n.vault}
 	incoming, e := x.link.Do(s.ctx, x.peer, "list", mailbox.Item{})
 	if e != nil {
 		return e
@@ -79,6 +94,11 @@ func (n *Client) syncMailbox(id string, s *subscription, link *mailbox.Link) err
 			return s.ctx.Err()
 		}
 		if err := n.receiveLetter(x, i); err != nil {
+			issue = err
+		}
+	}
+	if s.Second != "" {
+		if err := x.syncCopies(online); err != nil {
 			issue = err
 		}
 	}
@@ -174,6 +194,9 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 		if e = n.hostedStatus(id, l.ID, state, 0); e != nil {
 			return e
 		}
+		if e = x.received("text", l.ID); e != nil {
+			return e
+		}
 	case "file":
 		if l.File == nil || l.File.ID != l.ID || i.Digest == [32]byte{} {
 			return mailbox.ErrInvalid
@@ -213,6 +236,9 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 			state = "Declined"
 		}
 		if e = x.files.MailResult(l.ID, state, 0); e != nil {
+			return e
+		}
+		if e = x.received("file", l.ID); e != nil {
 			return e
 		}
 	default:

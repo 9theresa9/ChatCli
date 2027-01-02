@@ -70,7 +70,16 @@ func (i Item) valid(from, to string, now int64) bool {
 	return i.Expiry > now && i.Expiry <= now+int64(Lifetime/time.Second)+60 && len(i.Header) <= 32768 && verify(from, i.signed(from, to), i.Signature)
 }
 func (k Keys) Seal(signer crypto.PrivKey, from, to, id string, header, body []byte) (Item, error) {
-	i := Item{ID: id, Expiry: time.Now().Add(Lifetime).Unix()}
+	return k.SealUntil(signer, from, to, id, header, body, time.Now().Add(Lifetime).Unix())
+}
+
+// SealUntil allows a delayed second copy without extending retention.
+func (k Keys) SealUntil(signer crypto.PrivKey, from, to, id string, header, body []byte, expiry int64) (Item, error) {
+	now := time.Now().Unix()
+	if expiry <= now || expiry > now+int64(Lifetime/time.Second) {
+		return Item{}, ErrInvalid
+	}
+	i := Item{ID: id, Expiry: expiry}
 	if k.Remote == [32]byte{} {
 		return Item{}, ErrInvalid
 	}

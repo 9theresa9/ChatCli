@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -20,6 +21,7 @@ type entry struct {
 
 const pairKey = "relay/pairs"
 const maxItems = 128
+const maxBytes = 32 << 20
 
 var ErrFull = errors.New("local relay quota exceeded")
 
@@ -158,11 +160,38 @@ func Sweep(vault *history.Store) error {
 	})
 }
 
-// The authenticated requester can put only as itself, and can list, get
-// or drop only envelopes addressed to itself.
+// Usage is local to the helper and reports only live per-direction totals.
+func Usage(vault *history.Store, a, b string) ([2]string, error) {
+	var out [2]string
+	err := vault.View(func(tx *history.Tx) error {
+		if !allowed(tx, a, b) {
+			return ErrInvalid
+		}
+		now := time.Now().Unix()
+		for i, key := range []string{prefix(a, b), prefix(b, a)} {
+			var rows []entry
+			if _, err := tx.Get(key, &rows); err != nil {
+				return err
+			}
+			count, size := 0, 0
+			for _, r := range rows {
+				if r.Item.Expiry > now {
+					count++
+					size += r.Size
+				}
+			}
+			out[i] = fmt.Sprintf("%d/%d items, %d/%d bytes", count, maxItems, size, maxBytes)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// The authenticated requester can put and withdraw only as itself, and
+// can list, get or drop only envelopes addressed to itself.
 func exchange(vault *history.Store, actor, other, op string, item Item) ([]Item, error) {
 	from, to := other, actor
-	if op == "put" {
+	if op == "put" || op == "withdraw" {
 		from, to = actor, other
 	}
 	key := prefix(from, to)
@@ -185,7 +214,7 @@ func exchange(vault *history.Store, actor, other, op string, item Item) ([]Item,
 	}
 	var result []Item
 	run := vault.View
-	if op == "drop" || op == "put" {
+	if op == "drop" || op == "put" || op == "withdraw" {
 		run = vault.Update
 	}
 	err := run(func(tx *history.Tx) error {
@@ -217,7 +246,7 @@ func exchange(vault *history.Store, actor, other, op string, item Item) ([]Item,
 				continue
 			}
 			switch op {
-			case "drop":
+			case "drop", "withdraw":
 				if e := tx.Remove(key + item.ID); e != nil {
 					return e
 				}
@@ -234,11 +263,11 @@ func exchange(vault *history.Store, actor, other, op string, item Item) ([]Item,
 			return nil
 		}
 		switch op {
-		case "drop", "list":
+		case "drop", "withdraw", "list":
 			return nil
 		case "put":
 			size := len(item.Blob) + len(item.Header)
-			if len(rows) >= maxItems || total+size > 32<<20 {
+			if len(rows) >= maxItems || total+size > maxBytes {
 				return ErrFull
 			}
 			if len(item.Blob) > 0 {

@@ -37,7 +37,7 @@ func TestMailboxAttachmentDecisionReplay(t *testing.T) {
 		sub := &subscription{ctx: t.Context(), consent: consent{Keys: keys}}
 		n.office.mu.Lock()
 		defer n.office.mu.Unlock()
-		return exchange{sub, peer.Self(), n.Self(), n.office.key, n.office.links[helper.Self()], nil}
+		return exchange{sub, peer.Self(), n.Self(), n.office.key, n.office.links[helper.Self()], nil, n.vault}
 
 	}
 	sender, receiver := side(a, b), side(b, a)

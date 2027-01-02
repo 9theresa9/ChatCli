@@ -56,13 +56,15 @@ For different online hours, pair and verify A, B and a third ChatCli computer H 
 
 A can power down after **Queued**. B can collect from H later within seven days. H must be unlocked and reachable separately by each party. H sees relationships, sizes and timing, and can drop data. Only the endpoints can read sealed messages. Use `/relay off` to stop or `/relay deny ID_A ID_B` on H to revoke and clear the pair. See [limits and trust model](docs/mailbox.md).
 
+For two helpers, verify and authorize both separately. Both endpoints use `/relay via ID_H ID_K` while directly connected. A single acknowledged copy permits delivery, and the second can catch up later. Check each helper with `/relay` and inspect its per-direction quotas on the helper with `/relay usage ID_A ID_B`. The helpers learn timing and pair relationships. Cleanup of redundant copies after delivery is best effort.
+
 ### Managing conversations
 
 - `/pin on|off`, `/mute on|off`, `/unread` and `/diag` manage the selected chat. In rooms, `/mention N text` uses the member number from `/members` and bypasses mute if notifications are on. Room unread counts start with new arrivals.
 - `/edit N text` and `/recall N` change your own post. Actions travel as authenticated messages. Recalls hide the post on updated clients once received. They cannot erase prior copies, quotes, backups or screen output. Upgrade all participants, as earlier versions may display raw actions. Local numbers stay stable and can have gaps.
 - `/react N 👍` sets your reaction, `/react N -` removes it. `/thread N text` adds a reply and `/thread N` shows recent replies. `/star N`, `/unstar N` and `/stars [end]` manage local favorites. Thread and favorite views cover 100 local records at a time.
 - **Deletion** removes a message with `/delete N confirm` or all text in this conversation with `/delete all confirm`. Repeat per conversation. Deletion clears local pending items and syncs to your linked computers. Recipients retain their own copies. In-flight deliveries may finish. Stable IDs remain for replay protection and encrypted blocks can remain on disk. `/burn 60` schedules deletion of newly read incoming messages after 60 seconds, including on next unlock if closed. Use `/burn 0` to stop scheduling new expirations.
-- **Own computers only**. Verify each pair directly. On both sides use `/device id`, then `/device link OTHER_FULL_ID confirm`. This authorizes access to **all private text history** and deletion. Each device keeps independent keys. `/mirror [end]` shows 20 synchronized private copies, and `/mirror N delete confirm` queues removal back to the source, which propagates it to its other linked devices. Each pair needs direct contact. Files and device keys are excluded. In a room, admit each computer separately, then repeat with the room-specific IDs to synchronize deletions. Membership still gates history. `/device unlink ID` stops future sync and keeps existing copies.
+- **Own computers only**. Verify each pair directly. On both sides use `/device id`, then `/device link OTHER_FULL_ID confirm`. This authorizes access to **all private text history** and deletion. Each device keeps independent keys. `/mirror [end]` shows 20 synchronized private copies, and `/mirror N delete confirm` queues removal back to the source, which propagates it to its other linked devices. Use `/timeline [page]` to merge 20 local positions with a window of 20 linked copies, filtered to the selected peer and currently linked sources. Each page is sorted by device time. The view shows pending deletion confirmations and never marks messages read. Each pair needs direct contact. Files and device keys are excluded. In a room, admit each computer separately, then repeat with the room-specific IDs to synchronize deletions. Membership still gates history. `/device unlink ID` stops future sync and keeps existing copies.
 
 ## Search and reply
 
@@ -99,7 +101,7 @@ Running `chatcli` starts the background process if needed and opens one interact
 | `/lock` in private chat or on the home screen | Lock private chats and background rooms. Leave the background process running. |
 | `chatcli stop` in a shell | Close the interface, wait for the database to close, and stop the background process. |
 
-ChatCli installs no system service and does not start at boot. Sleep, shutdown, network loss, or system policies that terminate background processes can interrupt delivery.
+ChatCli installs no system service and does not start at boot by default. See [optional locked startup and recovery](docs/startup.md). Sleep, shutdown, network loss, or system policies that terminate background processes can interrupt delivery.
 
 Use `chatcli -foreground` for a standalone session. The legacy `-dir`, `-advanced`, `-line`, `-lan`, and nonzero `-port` options also run in the foreground. Avoid opening the same database in two processes.
 

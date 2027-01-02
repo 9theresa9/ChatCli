@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -19,12 +21,16 @@ type announcement struct {
 }
 type consent struct {
 	Helper       string
+	Second       string    `json:",omitempty"`
+	Copies       []replica `json:",omitempty"`
 	Keys         mailbox.Keys
 	First, Files int
 	Ready        bool
 }
 type subscription struct {
-	cursor relayCursor
+	cursor   relayCursor
+	slot     uint8
+	progress [2]string
 	consent
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -50,6 +56,9 @@ func (n *Client) initOffice(key crypto.PrivKey) error {
 			return err
 		}
 		if c.Helper != "" && n.known[c.Helper] && id != c.Helper {
+			if c.Second != "" && (!n.known[c.Second] || c.Second <= c.Helper || c.Second == id) {
+				return history.ErrLocked
+			}
 			if c.Keys.Public == [32]byte{} || c.Keys.Secret == [32]byte{} || c.Ready && c.Keys.Remote == [32]byte{} {
 				return history.ErrLocked
 			}
@@ -103,7 +112,21 @@ func (o *office) detach(id string, l *mailbox.Link) {
 	l.Close()
 }
 
-const RelayHelp = "/relay id | /relay via HELPER_ID | /relay off | /relay allow ID_A ID_B | /relay deny ID_A ID_B"
+func (c consent) uses(id string) bool {
+	return id == c.Helper || c.Second != "" && id == c.Second
+}
+
+// Pin the whole set. A peer that only understands a single helper will
+// never confirm a subset of a redundant route.
+func (c consent) route(self, peer string) [32]byte {
+	helpers := c.Helper
+	if c.Second != "" {
+		helpers += "/" + c.Second
+	}
+	return mailbox.RouteTag(self, peer, helpers)
+}
+
+const RelayHelp = "/relay id | /relay via HELPER_ID [SECOND_ID] | /relay off | /relay allow|deny|usage ID_A ID_B"
 
 func (n *Client) Relay(args []string) string {
 	if len(args) == 1 && args[0] == "id" {
@@ -117,10 +140,17 @@ func (n *Client) Relay(args []string) string {
 	o := n.office
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if len(args) == 3 && (args[0] == "allow" || args[0] == "deny") {
+	if len(args) == 3 && (args[0] == "allow" || args[0] == "deny" || args[0] == "usage") {
 		a, b := args[1], args[2]
 		if a == b || !n.known[a] || !n.known[b] {
 			return "Choose two different verified contacts by full ID."
+		}
+		if args[0] == "usage" {
+			usage, err := mailbox.Usage(n.vault, a, b)
+			if err != nil {
+				return "Cannot read local relay usage. Check pair permission and storage."
+			}
+			return fmt.Sprintf("A → B: %s · B → A: %s", usage[0], usage[1])
 		}
 		allow := args[0] == "allow"
 		if err := n.vault.Update(func(t *history.Tx) error { return mailbox.Permit(t, a, b, allow) }); err != nil {
@@ -140,14 +170,23 @@ func (n *Client) Relay(args []string) string {
 		if s == nil {
 			return "Relay off. " + RelayHelp
 		}
+		if s.Second != "" {
+			return s.detail()
+		}
 		return s.status + " via " + s.Helper + "  /relay off"
 	}
 	var c consent
 	switch {
 	case len(args) == 1 && args[0] == "off":
-	case len(args) == 2 && args[0] == "via":
+	case (len(args) == 2 || len(args) == 3) && args[0] == "via":
 		if args[1] == id || !n.known[args[1]] {
 			return "Choose a different verified local helper by full ID."
+		}
+		if len(args) == 3 {
+			if args[2] == id || args[2] == args[1] || !n.known[args[2]] {
+				return "Choose two different verified local helpers by full ID."
+			}
+			c.Second = args[2]
 		}
 		if s != nil {
 			return "Use /relay off before changing helpers."
@@ -160,6 +199,9 @@ func (n *Client) Relay(args []string) string {
 			return "Cannot generate local relay keys."
 		}
 		c.Helper, c.Keys = args[1], keys
+		if c.Second != "" && c.Second < c.Helper {
+			c.Helper, c.Second = c.Second, c.Helper
+		}
 	default:
 		return RelayHelp
 	}
@@ -174,16 +216,16 @@ func (n *Client) Relay(args []string) string {
 	o.replace(id, c)
 	if c.Helper == "" {
 		n.boxes[id].ClearMailPreview()
-		return "Relay off. Existing copies on the helper expire within seven days."
+		return "Relay off. Existing copies on helpers expire within seven days."
 	}
-	return "Relay requested. Both contacts must select the same helper before disconnecting."
+	return "Relay requested. Both contacts must select the same helper set before disconnecting."
 }
 
 func (o *office) advertise(id string) *announcement {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if s := o.subs[id]; s != nil {
-		return &announcement{mailbox.RouteTag(o.self, id, s.Helper), s.Keys.Public, s.Keys.Remote}
+		return &announcement{s.route(o.self, id), s.Keys.Public, s.Keys.Remote}
 	}
 	return nil
 }
@@ -199,7 +241,7 @@ func (n *Client) negotiate(id string, a *announcement) error {
 	if s == nil {
 		return nil
 	}
-	if a == nil || a.Route != mailbox.RouteTag(o.self, id, s.Helper) || a.Public == [32]byte{} || s.Keys.Remote != [32]byte{} && a.Public != s.Keys.Remote {
+	if a == nil || a.Route != s.route(o.self, id) || a.Public == [32]byte{} || s.Keys.Remote != [32]byte{} && a.Public != s.Keys.Remote {
 		if s.Keys.Remote == [32]byte{} {
 			return nil
 		}
@@ -252,49 +294,86 @@ func (n *Client) dispatch() {
 		case <-tick.C:
 		}
 		o.mu.Lock()
-		jobs := make(map[string]*subscription)
-		for id, s := range o.subs {
-			// The peer can already have seen our acceptance when a direct
-			// connection drops. Receive using its pinned key, but do not send.
-			if s.Keys.Remote != [32]byte{} {
-				if o.links[s.Helper] != nil {
-					jobs[id] = s
-				} else if s.Ready {
-					s.status = "Relay enabled (helper offline)"
-				}
-			}
-		}
+		jobs := maps.Clone(o.subs)
 		o.mu.Unlock()
 		for id, s := range jobs {
-			o.mu.Lock()
-			link := o.links[s.Helper]
-			round := *s
-			o.mu.Unlock()
-			if link == nil || s.ctx.Err() != nil {
-				continue
-			}
-			e := n.syncMailbox(id, &round, link)
-			o.mu.Lock()
-			if o.subs[id] == s {
-				s.cursor = round.cursor
-				switch {
-				case !s.Ready:
-					s.status = "Waiting for direct confirmation."
-				case e == nil:
-					s.status = "Relay enabled"
-				case errors.Is(e, mailbox.ErrFull):
-					s.status = "Relay full. Will retry"
-				case errors.Is(e, mailbox.ErrOffline):
-					s.status = "Relay enabled (helper offline)"
-				case errors.Is(e, history.ErrLocked):
-					s.status = "Check local storage"
-				default:
-					s.status = "Relay sync failed. Check pair permission and connection"
+			for i, h := range [2]string{s.Helper, s.Second} {
+				if h == "" || s.Keys.Remote == [32]byte{} || s.ctx.Err() != nil {
+					continue
 				}
+				// The last direct confirmation can be lost. Poll after the
+				// peer key is pinned but send new content only when Ready.
+				o.mu.Lock()
+				link := o.links[h]
+				round := *s
+				o.mu.Unlock()
+				round.slot = 1 << i
+				err := mailbox.ErrOffline
+				if link != nil {
+					err = n.syncMailbox(id, &round, link)
+				}
+				o.mu.Lock()
+				if o.subs[id] == s {
+					s.cursor, s.Copies = round.cursor, round.Copies
+					s.progress[i] = relayStatus(err)
+					s.status = s.summary()
+				}
+				o.mu.Unlock()
 			}
-			o.mu.Unlock()
 		}
 	}
+}
+
+func relayStatus(err error) string {
+	switch {
+	case err == nil:
+		return "Relay enabled"
+	case errors.Is(err, mailbox.ErrFull):
+		return "Relay full. Will retry"
+	case errors.Is(err, mailbox.ErrOffline):
+		return "Relay enabled (helper offline)"
+	case errors.Is(err, history.ErrLocked):
+		return "Check local storage"
+	default:
+		return "Relay sync failed. Check pair permission and connection"
+	}
+}
+func (s *subscription) summary() string {
+	if !s.Ready {
+		return "Waiting for direct confirmation."
+	}
+	if s.Second == "" {
+		return s.progress[0]
+	}
+	active := 0
+	for _, status := range s.progress {
+		if status == "Relay enabled" {
+			active++
+		}
+	}
+	return fmt.Sprintf("Relay enabled (%d/2 syncing)", active)
+}
+func (s *subscription) detail() string {
+	counts := [2]int{}
+	pending, cleanup := 0, 0
+	for _, r := range s.Copies {
+		if r.Expiry <= time.Now().Unix() {
+			continue
+		}
+		if r.Done {
+			cleanup++
+			continue
+		}
+		if r.Copies != bothHelpers {
+			pending++
+		}
+		for i := range counts {
+			if r.Copies&(1<<i) != 0 {
+				counts[i]++
+			}
+		}
+	}
+	return fmt.Sprintf("%s · %d awaiting replication · %d awaiting cleanup\n%s: %s (%d copies)\n%s: %s (%d copies)\n/relay off", s.status, pending, cleanup, s.Helper, s.progress[0], counts[0], s.Second, s.progress[1], counts[1])
 }
 
 func (n *Client) RelayHint() string {
