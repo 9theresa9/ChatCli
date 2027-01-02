@@ -3,11 +3,13 @@
 package transfer
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/history"
+	"image/png"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,18 +19,24 @@ const Chunk = 12 << 10
 const idle = 90 * time.Second
 
 type Packet struct {
-	ID     string
-	Op     string
-	Name   string `json:",omitempty"`
-	Size   int    `json:",omitempty"`
-	Digest string `json:",omitempty"`
-	Offset int    `json:",omitempty"`
-	Data   []byte `json:",omitempty"`
+	ID        string
+	Op        string
+	Name      string `json:",omitempty"`
+	Size      int    `json:",omitempty"`
+	Digest    string `json:",omitempty"`
+	Offset    int    `json:",omitempty"`
+	Resume    bool   `json:",omitempty"`
+	Broadcast bool   `json:",omitempty"`
+	Data      []byte `json:",omitempty"`
 }
 type Link struct {
-	h       *Hub
-	peer    string
-	control *Packet
+	h         *Hub
+	peer      string
+	control   *Packet
+	version   uint64
+	since     uint64
+	selfSince uint64
+	retry     time.Time
 }
 
 type streamPhase uint8
@@ -74,6 +82,8 @@ type job struct {
 	peers           map[*Link]*stream
 	confirmed       bool
 	done, failed    int
+	thumbnail       string
+	version         uint64
 }
 type Hub struct {
 	vault           *history.Store
@@ -84,10 +94,17 @@ type Hub struct {
 	dir             string
 	links           map[*Link]bool
 	active          *job
+	extra           *job // one unconfirmed preview alongside an existing private transfer
+	waiting         []queuedFile
 	serial          int
 	inboxRevision   *atomic.Uint64
 	note, saved     string
 	reading         bool
+	previewError    string
+	version         uint64
+	since           uint64
+	members         map[string]uint64
+	roomQueue       []roomOffer
 }
 
 func New(dir string) *Hub { return &Hub{dir: dir, links: make(map[*Link]bool)} }
@@ -106,10 +123,15 @@ func (h *Hub) invitationChanged() {
 	}
 }
 
-func (h *Hub) Attach(id string) *Link {
+func (h *Hub) Attach(id string) *Link { return h.AttachAt(id, 0) }
+
+func (h *Hub) AttachAt(id string, version uint64) *Link {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	l := &Link{h: h, peer: id}
+	l := &Link{h: h, peer: id, version: version, since: h.members[id], selfSince: h.since}
+	if version != h.version || version != 0 && h.members[id] == 0 {
+		return l
+	}
 	if !h.group && h.scope != id {
 		// A late connection cannot switch an explicitly selected archive
 		// or join another private link's transfer.
@@ -146,6 +168,15 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 		// The committed answer will be available on the next link.
 		return
 	}
+	if h.durable() && j.incoming && j.remote == nil && j.offer.Resume && (j.peers[l].phase == phaseReceiving || j.peers[l].phase == phaseSaving) {
+		if result == linkLost && len(j.data) > 0 {
+			h.checkpoint(j)
+		} else if result == stopped {
+			if err := h.vault.Update(func(tx *history.Tx) error { return discardPartial(tx, h.scope, j.offer.ID) }); err != nil {
+				note = "Could not remove partial file. Check disk."
+			}
+		}
+	}
 	delete(j.peers, l)
 	if l == j.remote {
 		delete(h.links, l)
@@ -155,8 +186,14 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 			j.data = nil
 			return
 		}
-		if h.clearOffer(j) != nil {
+		if h.advance(j) != nil {
 			return
+		}
+	}
+	if h.group && !j.incoming && j.offer.Broadcast && result != linkLost && l.version == h.version {
+		if err := h.dropRoom(j.number, l.peer); err != nil {
+			l.retry = time.Now().Add(idle)
+			note = "Cannot update room queue. Check disk."
 		}
 	}
 	if result == completed {
@@ -170,7 +207,9 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 	if j.incoming && !j.confirmed {
 		h.invitationChanged()
 	}
-	h.active = j.parked
+	if h.active == j {
+		h.active = j.parked
+	}
 	h.note = note
 	if !j.incoming && j.confirmed {
 		h.note = fmt.Sprintf("File: %d delivered, %d declined or interrupted. %s", j.done, j.failed, note)
@@ -180,51 +219,96 @@ func (h *Hub) finish(l *Link, result outcome, note string) {
 // Prepare reserves the peer set synchronously. The caller runs the returned
 // work off the UI thread. A cancelled or disconnected preview cannot reappear.
 func (h *Hub) Prepare(path string) (func(), error) {
+	return h.prepare(func() (string, []byte, error) { return ReadSource(path) }, false)
+}
+
+// PreparePNG reads only after an explicit clipboard command. The returned
+// work owns the snapshot and runs the regular picture gate before preview.
+func (h *Hub) PreparePNG(read func() ([]byte, error)) (func(), error) {
+	return h.prepare(func() (string, []byte, error) {
+		data, err := read()
+		if err == nil && (len(data) == 0 || len(data) > Limit) {
+			err = errors.New("Clipboard image must be 1 byte to 8 MiB.")
+		}
+		return "clipboard.png", data, err
+	}, true)
+}
+
+func (h *Hub) prepare(read func() (string, []byte, error), clipboard bool) (func(), error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.active != nil || h.reading {
+	if h.reading || h.extra != nil || h.active != nil && (!h.durable() || !h.active.confirmed && !h.active.incoming) {
 		return nil, errors.New("Transfer busy. Use /cancel first.")
 	}
+	if h.durable() && len(h.waiting) >= queueLimit-1 {
+		return nil, errors.New("File queue full. Use /queue and /cancel N.")
+	}
 	peers := make(map[*Link]*stream)
-	for l := range h.links {
-		if l.control == nil {
-			peers[l] = &stream{last: time.Now()}
+	if h.active == nil {
+		for l := range h.links {
+			if l.current() && l.control == nil {
+				peers[l] = &stream{last: time.Now()}
+			}
 		}
 	}
-	if len(peers) == 0 && !h.durable() {
+	if len(peers) == 0 && !h.durable() && len(h.members) == 0 {
 		return nil, errors.New("No online peers with file support.")
 	}
-	j := &job{peers: peers}
-	h.active = j
+	j := &job{peers: peers, version: h.version}
+	if h.active != nil {
+		h.extra = j
+	} else {
+		h.active = j
+	}
 	h.reading = true
-	h.note = ""
+	h.previewError = ""
 	return func() {
-		name, data, e := readSource(path)
+		name, data, e := read()
+		var thumb string
 		if e == nil {
-			_, e = decodePicture(name, data)
+			img, err := decodePicture(name, data)
+			e = err
+			if clipboard && e == nil {
+				// Re-encode only pixels. Never send clipboard metadata, trailing
+				// data or unused bytes from an OS allocation.
+				var sanitized bytes.Buffer
+				if png.Encode(&sanitized, img) != nil || sanitized.Len() > Limit {
+					e = errors.New("Clipboard PNG exceeds 8 MiB.")
+				}
+				clear(data)
+				data = sanitized.Bytes()
+				thumb = thumbnail(img, true)
+			}
 		}
 		digest := fmt.Sprintf("%x", sha256.Sum256(data))
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.reading = false
-		if h.active != j {
+		if h.active != j && h.extra != j {
 			return
 		}
 		if e != nil {
-			h.note = e.Error()
-			h.active = nil
+			if h.extra == j {
+				h.previewError = e.Error()
+			} else {
+				h.note = e.Error()
+			}
+			h.cancelPreview()
 			return
 		}
-		j.data = data
+		j.data, j.thumbnail = data, thumb
 		j.offer = Packet{ID: hex.EncodeToString(randBytes()), Op: "offer", Name: name, Size: len(data), Digest: digest}
 	}, nil
 }
-func (h *Hub) Confirm() {
+func (h *Hub) Confirm() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	j := h.active
-	if j == nil || j.incoming || j.confirmed || j.data == nil {
-		return
+	j := h.preview()
+	if j == nil || j.data == nil {
+		return errors.New("Preview a file before confirming.")
+	}
+	if h.group && (len(j.peers) == 0 || j.version != h.version) {
+		return errors.New("No current online preview. Check room members or use /confirm all.")
 	}
 	if h.vault != nil {
 		peer := h.scope
@@ -232,22 +316,33 @@ func (h *Hub) Confirm() {
 			peer = "room"
 		}
 		j.created = time.Now().UnixMilli()
-		number, e := h.storeFile(h.scope, peer, j.offer, true, j.data, j.created)
+		number, e := h.storeFile(h.scope, peer, j.offer, true, j.data, j.created, "")
 		j.number = number
 		if e != nil {
 			h.note = "Cannot archive. Check disk space. No invitation sent."
-			h.active = nil
-			return
+			h.cancelPreview()
+			return errors.New(h.note)
 		}
 	}
 	j.confirmed = true
+	j.thumbnail = ""
 	if h.durable() {
 		j.data = nil
+		if j == h.extra {
+			h.extra = nil
+			if h.outgoing() == nil {
+				h.setOutgoing(j)
+			} else {
+				h.waiting = append(h.waiting, j.queued())
+			}
+			return nil
+		}
 	}
 	now := time.Now()
 	for l, s := range j.peers {
 		j.stageOffer(l, s, now)
 	}
+	return nil
 }
 
 // The parked slot contains metadata only. Never interrupt accepted data,
@@ -293,21 +388,35 @@ func (h *Hub) Answer(number int, accept bool) {
 		}
 		j.confirmed = true
 		h.invitationChanged()
-		j.accept(l, s)
+		h.accept(j, l, s)
 	}
 }
 
-func (j *job) accept(l *Link, s *stream) {
+func (h *Hub) accept(j *job, l *Link, s *stream) {
 	s.phase = phaseReceiving
 	s.last = time.Now()
+	l.control = &Packet{ID: j.offer.ID, Op: "accept"}
 	if j.remote == nil {
 		j.data = make([]byte, 0, j.offer.Size)
+		if h.durable() && j.offer.Resume {
+			h.resume(j, l, s)
+		}
 	}
-	l.control = &Packet{ID: j.offer.ID, Op: "accept"}
 }
 func (h *Hub) decline(l *Link, why string) {
+	if key := l.roomAnswer(h.active.offer); h.active.incoming && key != "" {
+		if err := h.vault.Update(func(tx *history.Tx) error { return tx.Put(key, "cancel") }); err != nil {
+			h.previewError = "Cannot save decision. Check disk."
+			return
+		}
+	}
 	if h.active.incoming && h.durable() {
-		if h.vault.Update(func(tx *history.Tx) error { return tx.Put("answer/"+h.scope+"/"+h.active.offer.ID, "cancel") }) != nil {
+		if h.vault.Update(func(tx *history.Tx) error {
+			if err := discardPartial(tx, h.scope, h.active.offer.ID); err != nil {
+				return err
+			}
+			return tx.Put("answer/"+h.scope+"/"+h.active.offer.ID, "cancel")
+		}) != nil {
 			h.note = "Cannot save decision"
 			return
 		}
@@ -323,19 +432,34 @@ func (h *Hub) stop(l *Link, why string) {
 func (h *Hub) Cancel() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.cancelPreview() {
+		return
+	}
+	h.cancelActive()
+}
+
+func (h *Hub) cancelActive() {
 	j := h.active
 	if j == nil || j.uploading {
 		return
 	}
+	if h.group && !j.incoming && j.offer.Broadcast {
+		if err := h.cancelRoom(j.number); err != nil {
+			h.previewError = "Cannot cancel room file. Check disk."
+		}
+		return
+	}
 	if len(j.peers) == 0 {
-		if j.confirmed && h.clearOffer(j) != nil {
+		if j.confirmed && h.durable() && h.advance(j) != nil {
 			return
 		}
 		h.note = "Cancelled"
 		if j.hostedAt(time.Now()) {
 			h.note = "Local queue cleared. A hosted copy may still arrive."
 		}
-		h.active = nil
+		if h.active == j {
+			h.active = nil
+		}
 		return
 	}
 	for l, s := range j.peers {
@@ -348,7 +472,18 @@ func (h *Hub) Saved() string { h.mu.Lock(); defer h.mu.Unlock(); return h.saved 
 func (h *Hub) Status() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	status := h.status()
+	if h.previewError != "" {
+		return h.previewError + "\n" + status
+	}
+	return status
+}
+
+func (h *Hub) status() string {
 	j := h.active
+	if h.extra != nil {
+		j = h.extra
+	}
 	if j == nil {
 		return h.note
 	}
@@ -377,6 +512,9 @@ func (h *Hub) Status() string {
 			return fmt.Sprintf("Receiving %s  %d%%  /cancel", info, 100*s.offset/p.Size)
 		}
 	}
+	if !j.incoming && !j.confirmed && h.group && len(h.members) > 0 {
+		return j.thumbnail + fmt.Sprintf("%s   /confirm (%d online)   /confirm all (%d current members incl. offline)   /cancel", info, len(j.peers), len(h.members))
+	}
 	if len(j.peers) == 0 {
 		if j.confirmed {
 			if j.uploading {
@@ -387,10 +525,10 @@ func (h *Hub) Status() string {
 			}
 			return "Pending: " + info + "   /cancel"
 		}
-		return "Queue " + info + " for this contact? /confirm or /cancel   Esc Cancel"
+		return j.thumbnail + "Queue " + info + " for this contact? /confirm or /cancel   Esc Cancel"
 	}
 	if !j.confirmed {
-		return fmt.Sprintf("Offer %s to %d online peer(s)? /confirm or /cancel   Esc Cancel", info, len(j.peers))
+		return j.thumbnail + fmt.Sprintf("Offer %s to %d online peer(s)? /confirm or /cancel   Esc Cancel", info, len(j.peers))
 	}
 	sent := 0
 	for _, s := range j.peers {
@@ -402,8 +540,11 @@ func (l *Link) Next() *Packet {
 	h := l.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.links[l] {
+	if !l.current() {
 		return nil
+	}
+	if h.group && len(h.roomQueue) > 0 {
+		h.inviteRoom(l, time.Now())
 	}
 	j := h.active
 	if j != nil {
@@ -438,7 +579,7 @@ func (l *Link) Receive(p *Packet) {
 	h := l.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if p == nil || !h.links[l] || len(p.ID) != 32 {
+	if p == nil || !l.current() || len(p.ID) != 32 {
 		return
 	}
 	j := h.active
@@ -463,6 +604,16 @@ func (l *Link) Receive(p *Packet) {
 			// Both offers are already on the wire. The smaller ID goes first.
 			return
 		}
+		if valid && h.group && p.Broadcast && j != nil {
+			if j.offer.ID != p.ID {
+				l.control = &Packet{ID: p.ID, Op: "busy"}
+				// Crossed broadcasts yield to the lower offer ID.
+				if j.offer.Broadcast && !j.incoming && j.offer.ID > p.ID {
+					l.retry = time.Now().Add(10 * time.Second)
+				}
+			}
+			return
+		}
 		if (j != nil && !park) || !valid {
 			if j == nil || j.offer.ID != p.ID {
 				l.control = &Packet{ID: p.ID, Op: "cancel"}
@@ -470,6 +621,12 @@ func (l *Link) Receive(p *Packet) {
 			return
 		}
 		decision, err := h.decision(p.ID)
+		if key := l.roomAnswer(*p); key != "" {
+			err = h.vault.View(func(tx *history.Tx) error {
+				_, e := tx.Get(key, &decision)
+				return e
+			})
+		}
 		if err != nil {
 			h.note = "Cannot read file invitation history. Check disk."
 			return
@@ -495,6 +652,11 @@ func (l *Link) Receive(p *Packet) {
 		return
 	}
 	switch {
+	case p.Op == "busy" && h.group && j.offer.Broadcast && !j.incoming && s.phase == phaseWaiting:
+		if l.retry.Before(time.Now()) {
+			l.retry = time.Now().Add(5 * time.Second)
+		}
+		h.finish(l, linkLost, "Room recipient busy. Will retry.")
 	case p.Op == "cancel":
 		l.control = nil
 		h.finish(l, stopped, "Declined or cancelled")
@@ -503,9 +665,16 @@ func (l *Link) Receive(p *Packet) {
 			h.stop(l, "Cannot open encrypted snapshot")
 			return
 		}
+		if p.Offset != 0 {
+			if !h.durable() || p.Offset < 0 || p.Offset >= len(j.data) || p.Offset%Chunk != 0 || p.Digest != fmt.Sprintf("%x", sha256.Sum256(j.data[:p.Offset])) {
+				h.stop(l, "Invalid resume request")
+				return
+			}
+			s.offset = p.Offset
+		}
 		s.phase = phaseSending
 		s.last = time.Now()
-	case p.Op == "done" && (s.phase == phaseAwaitingAck || h.durable() && s.phase == phaseWaiting):
+	case p.Op == "done" && (s.phase == phaseAwaitingAck || (h.durable() || h.group && j.offer.Broadcast) && s.phase == phaseWaiting):
 		l.control = nil
 		h.finish(l, completed, "Complete")
 	case p.Op == "data" && s.phase == phaseReceiving && l.control == nil:
@@ -517,6 +686,9 @@ func (l *Link) Receive(p *Packet) {
 		s.offset += len(p.Data)
 		s.last = time.Now()
 		if s.offset != j.offer.Size {
+			if h.durable() && j.offer.Resume && (s.offset == Chunk || s.offset%blockSize == 0) {
+				h.checkpoint(j)
+			}
 			return
 		}
 		h.finishReceive(l, j, s, j.data)
@@ -538,7 +710,7 @@ func (h *Hub) finishReceive(l *Link, j *job, s *stream, data []byte) {
 		_, pictureErr = decodePicture(j.offer.Name, data)
 	}
 	if valid && pictureErr == nil {
-		number, e = h.storeFile(scope, l.peer, j.offer, false, data, 0)
+		number, e = h.storeFile(scope, l.peer, j.offer, false, data, 0, l.roomAnswer(j.offer))
 	}
 	h.mu.Lock()
 	if h.active != j || j.peers[l] != s {
@@ -596,18 +768,39 @@ func (l *Link) Pending() bool {
 func (h *Hub) CancelPreview() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.active == nil || h.active.incoming || h.active.confirmed {
+	if !h.cancelPreview() {
+		return false
+	}
+	h.note = "Cancelled"
+	return true
+}
+
+func (h *Hub) preview() *job {
+	if h.extra != nil {
+		return h.extra
+	}
+	if j := h.active; j != nil && !j.incoming && !j.confirmed {
+		return j
+	}
+	return nil
+}
+
+func (h *Hub) cancelPreview() bool {
+	if h.extra != nil {
+		h.extra = nil
+		return true
+	}
+	if h.preview() == nil {
 		return false
 	}
 	h.active = nil
-	h.note = "Cancelled"
 	return true
 }
 
 func (h *Hub) Previewing() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.active != nil && !h.active.incoming && !h.active.confirmed
+	return h.preview() != nil
 }
 
 func validOffer(p Packet) bool {

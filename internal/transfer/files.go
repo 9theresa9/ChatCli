@@ -32,8 +32,8 @@ func safeName(name string) bool {
 	return filepath.IsLocal(name)
 }
 
-// Snapshot bounded bytes before preview so confirmation cannot send a replaced file.
-func readSource(path string) (string, []byte, error) {
+// ReadSource snapshots bounded bytes before preview so confirmation cannot send a replaced file.
+func ReadSource(path string) (string, []byte, error) {
 	path = strings.TrimSpace(path)
 	if len(path) >= 2 && (path[0] == '"' || path[0] == '\'') && path[len(path)-1] == path[0] {
 		path = path[1 : len(path)-1]
