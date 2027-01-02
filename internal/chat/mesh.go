@@ -95,7 +95,7 @@ func (r *Room) ViewFrom(first, end int) RoomView {
 		r.windowStart = first
 		r.window = next
 	}
-	v.Posts = slices.Clone(r.window)
+	v.Posts = slices.DeleteFunc(slices.Clone(r.window), func(p Post) bool { return p.Deleted || p.Hidden })
 	return v
 }
 
@@ -382,16 +382,28 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 	r.mu.Unlock()
 	var files *transfer.Link
 	if network.SupportsFiles(c) {
-		files = r.Files.Attach(id)
+		files = r.Files.AttachAt(id, list.Version)
 		defer files.Close()
 	}
 	ack := me.Resume
 	// The initial ACK reports what was requested, even if our log rolled back.
 	expected := g.Resume
+	var mirror *mirrorPage
 	var ackReceipt *receipt
 	for {
 		page, ok := r.page(c, id, list.Version, cursor, ack)
 		if !ok {
+			return
+		}
+		if e := r.store.View(func(tx *history.Tx) error {
+			var err error
+			page.Mirror, err = mirrorOut(tx, roomLink(id, list), mirror, nil)
+			if m := page.Mirror; m != nil && m.Index != 0 && !list.allows(id, m.Ref.Version) {
+				m.Ref = syncRef{}
+				m.Skip = true
+			}
+			return err
+		}); e != nil {
 			return
 		}
 		page.ReceiptAck = ackReceipt
@@ -407,6 +419,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 		if files != nil && incoming.File != nil {
 			files.Receive(incoming.File)
 		}
+		mirror = incoming.Mirror
 		ackReceipt = incoming.Receipt
 		advanced := page.Receipt != nil || incoming.Receipt != nil || page.Next != cursor || incoming.Next != ack
 		cursor = page.Next
@@ -434,6 +447,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 const roomBatch = 4
 
 type roomPage struct {
+	Mirror              *mirrorPage      `json:",omitempty"`
 	Receipt, ReceiptAck *receipt         `json:",omitempty"`
 	File                *transfer.Packet `json:",omitempty"`
 	Version             uint64
@@ -453,7 +467,7 @@ func (r *Room) page(c net.Conn, id string, v uint64, cursor, ack int) (roomPage,
 		r.corrupt()
 		return roomPage{}, false
 	}
-	budget := 41000
+	budget := 39000
 	for p.Next < r.store.Count() && len(p.Posts) < roomBatch && p.Next-cursor < 256 {
 		m, e := r.read(p.Next)
 		if e != nil {
@@ -461,7 +475,7 @@ func (r *Room) page(c net.Conn, id string, v uint64, cursor, ack int) (roomPage,
 			return roomPage{}, false
 		}
 		p.Next++
-		if m.Author != id && l.allows(id, m.Version) && l.allows(m.Author, m.Version) {
+		if !m.Deleted && m.Author != id && l.allows(id, m.Version) && l.allows(m.Author, m.Version) {
 			// Leave space for a file chunk even when JSON expands HTML characters.
 			// Printable UTF-8 expands by at most 6x. Skip serialization when
 			// even the worst case fits. Reserve space for the signed envelope.
@@ -490,6 +504,9 @@ func (r *Room) ingest(c net.Conn, id string, v uint64, p roomPage) bool {
 		if !l.allows(id, m.Version) || r.record(m) != nil {
 			return false
 		}
+	}
+	if e := r.acceptRemoval(id, p.Mirror); e != nil {
+		return false
 	}
 	if e := r.applyReceipts(id, p); e != nil {
 		return false

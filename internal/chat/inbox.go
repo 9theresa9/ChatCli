@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 	"github.com/9theresa9/ChatCli/internal/history"
+	"github.com/9theresa9/ChatCli/internal/mailbox"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/transfer"
 	"maps"
@@ -12,6 +13,9 @@ import (
 )
 
 type Conversation struct {
+	Pinned, Muted      bool
+	Preview            string
+	FirstUnread        int
 	ID, Name           string
 	Updated            int64
 	Online, Invitation bool
@@ -110,7 +114,23 @@ func (n *Client) Chats() []Conversation {
 			if name == "" {
 				name = Nickname(id)
 			}
-			rows = append(rows, Conversation{ID: id, Name: name, Updated: l.Updated, Online: online[id], Unread: l.Unread})
+			preview := ""
+			for i := l.Count; i > max(0, l.Count-16); i-- {
+				row, err := readDirect(tx, id, i)
+				if err != nil {
+					preview = "[unavailable]"
+					break
+				}
+				if err = n.displayDirect(tx, id, &row); err != nil {
+					preview = "[unavailable]"
+					break
+				}
+				if !row.Hidden && !row.Deleted {
+					preview = snippet(row.Text, 42)
+					break
+				}
+			}
+			rows = append(rows, Conversation{ID: id, Pinned: l.Pinned, Muted: l.Muted, FirstUnread: l.FirstUnread, Preview: preview, Name: name, Updated: l.Updated, Online: online[id], Unread: l.Unread})
 		}
 		return nil
 	})
@@ -121,6 +141,9 @@ func (n *Client) Chats() []Conversation {
 		rows[i].Invitation = boxes[rows[i].ID].Incoming()
 	}
 	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Pinned != rows[j].Pinned {
+			return rows[i].Pinned
+		}
 		if rows[i].Updated == rows[j].Updated {
 			return rows[i].ID < rows[j].ID
 		}
@@ -184,10 +207,20 @@ func (n *Client) forgetPrivate(id string) error {
 		if e != nil || !ok {
 			return e
 		}
-		if e := tx.Remove("consent/" + id); e != nil {
+		if e := mailbox.Forget(tx, id); e != nil {
 			return e
 		}
-		if e := tx.Remove("offer/" + id); e != nil {
+		for partner, sub := range n.office.subs {
+			if partner == id || sub.Helper == id {
+				if e := tx.Remove(relayKey + partner); e != nil {
+					return e
+				}
+			}
+		}
+		if e := transfer.Forget(tx, id); e != nil {
+			return e
+		}
+		if e := tx.Remove("device/" + id); e != nil {
 			return e
 		}
 		l.Verified = false
@@ -197,7 +230,12 @@ func (n *Client) forgetPrivate(id string) error {
 	}); e != nil {
 		return e
 	}
-	n.office.replace(id, consent{})
+	for partner, sub := range n.office.subs {
+		if partner == id || sub.Helper == id {
+			n.office.replace(partner, consent{})
+			n.boxes[partner].ClearMailPreview()
+		}
+	}
 	delete(n.known, id)
 	delete(n.boxes, id)
 	if c := n.sessions[id]; c != nil {

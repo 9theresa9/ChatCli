@@ -1,104 +1,13 @@
 package chat
 
 import (
-	"crypto/x509"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/network"
-	"github.com/9theresa9/ChatCli/internal/transfer"
 )
-
-func TestExplicitMailbox(t *testing.T) {
-	da, db := t.TempDir(), t.TempDir()
-	a, b := mailNode(t, da, "Alice"), mailNode(t, db, "Bob")
-	id := b.Self()
-	var contacted atomic.Bool
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		contacted.Store(true)
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(server.Close)
-	roots := x509.NewCertPool()
-	roots.AddCert(server.Certificate())
-	a.office.roots, b.office.roots = roots, roots
-	args := []string{"on", server.URL}
-	if !strings.Contains(a.Mailbox(args), "verified") {
-		t.Fatal("stranger")
-	}
-	linkMail(t, a, b)
-	if !strings.Contains(a.Mailbox([]string{"on", "http://127.0.0.1"}), "https://") {
-		t.Fatal("downgrade")
-	}
-	if !strings.Contains(a.Mailbox(args), "requested") {
-		t.Fatal("consent")
-	}
-	time.Sleep(450 * time.Millisecond)
-	if !strings.Contains(a.Mailbox(nil), "Waiting") || b.office.advertise(a.Self()) != nil {
-		t.Fatal("one-sided opt in")
-	}
-	if !strings.Contains(b.Mailbox(args), "requested") {
-		t.Fatal("second consent")
-	}
-	eventuallyRoom(t, func() bool {
-		a.office.mu.Lock()
-		defer a.office.mu.Unlock()
-		b.office.mu.Lock()
-		defer b.office.mu.Unlock()
-		return a.office.subs[id].Ready && b.office.subs[a.Self()].Ready
-	})
-	b.Close()
-	waitIdle(t, a)
-	if a.Send("offline remains pending") != "" {
-		t.Fatal("send")
-	}
-	eventuallyRoom(t, func() bool { return strings.Contains(a.Mailbox(nil), "failed") })
-	if !contacted.Load() || a.Recent(1)[0].State != "Pending" {
-		t.Fatal("false queued")
-	}
-	if !strings.Contains(a.Mailbox([]string{"off"}), "off") {
-		t.Fatal("off")
-	}
-	a.Close()
-	a = mailNode(t, da, "Alice")
-	if a.office.advertise(id) != nil || !a.SelectPeer(id) || a.Recent(1)[0].State != "Pending" {
-		t.Fatal("revocation")
-	}
-	b = mailNode(t, db, "Bob")
-	if !b.SelectPeer(a.Self()) {
-		t.Fatal("missing contact")
-	}
-	files := b.Transfers()
-	p := transfer.Packet{ID: randomID(), Op: "offer", Name: "pending.txt", Size: 1, Digest: strings.Repeat("a", 64)}
-	if _, err := files.MailOffer(t.Context(), p); err != nil || !files.Incoming() {
-		t.Fatal("missing mailbox preview", err)
-	}
-	linkMail(t, a, b)
-	eventuallyRoom(t, func() bool { return b.office.advertise(a.Self()) == nil && a.Recent(1)[0].State == "Delivered" })
-	if files.Incoming() {
-		t.Fatal("peer revocation left a stale mailbox preview")
-	}
-	if !strings.Contains(a.Mailbox(args), "requested") || a.Forget(id) != "Removed" {
-		t.Fatal("forget")
-	}
-	if a.office.advertise(id) != nil {
-		t.Fatal("forgotten subscription")
-	}
-	if e := a.vault.View(func(tx *history.Tx) error {
-		var sub consent
-		if ok, e := tx.Get("consent/"+id, &sub); ok || e != nil {
-			t.Fatal("stored consent")
-		}
-		return nil
-	}); e != nil {
-		t.Fatal(e)
-	}
-}
 
 func TestHostedReceiptBinding(t *testing.T) {
 	a, b := mailNode(t, t.TempDir(), "Alice"), mailNode(t, t.TempDir(), "Bob")

@@ -1,13 +1,11 @@
 package chat
 
 import (
+	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/9theresa9/ChatCli/internal/history"
@@ -15,30 +13,38 @@ import (
 	"github.com/9theresa9/ChatCli/internal/transfer"
 )
 
+// Keep the authenticated envelope and corrupt only the helper's file bytes.
+type badDownload struct{ relayTransport }
+
+func (badDownload) Do(ctx context.Context, other, op string, item mailbox.Item) ([]mailbox.Item, error) {
+	return []mailbox.Item{{ID: item.ID, Blob: []byte("corrupt")}}, nil
+}
+
 func TestMailboxAttachmentDecisionReplay(t *testing.T) {
 	a := mailNode(t, t.TempDir(), "sender")
 	b := mailNode(t, t.TempDir(), "receiver")
-	relay, err := mailbox.OpenService(filepath.Join(t.TempDir(), "relay"), [][2]string{{a.Self(), b.Self()}})
-	if err != nil {
-		t.Fatal(err)
+	helper := mailNode(t, t.TempDir(), "helper")
+	connectRelay(t, a, helper)
+	connectRelay(t, b, helper)
+	if !strings.Contains(helper.Relay([]string{"allow", a.Self(), b.Self()}), "carry") {
+		t.Fatal("authorization")
 	}
-	defer relay.Close()
-	server := httptest.NewTLSServer(relay)
-	defer server.Close()
 	side := func(n, peer *Client) exchange {
 		keys, err := mailbox.Generate()
 		if err != nil {
 			t.Fatal(err)
 		}
 		sub := &subscription{ctx: t.Context(), consent: consent{Keys: keys}}
-		remote := mailbox.Remote{Self: n.Self(), Peer: peer.Self(), Sign: n.office.key, Origin: server.URL, HTTP: server.Client()}
-		return exchange{sub, remote, nil}
+		n.office.mu.Lock()
+		defer n.office.mu.Unlock()
+		return exchange{sub, peer.Self(), n.Self(), n.office.key, n.office.links[helper.Self()], nil}
+
 	}
 	sender, receiver := side(a, b), side(b, a)
 	sender.Keys.Remote = receiver.Keys.Public
 	receiver.Keys.Remote = sender.Keys.Public
 	list := func(x exchange) []mailbox.Item {
-		items, err := x.remote.Do(t.Context(), "list", mailbox.Item{})
+		items, err := x.link.Do(t.Context(), x.peer, "list", mailbox.Item{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,20 +83,8 @@ func TestMailboxAttachmentDecisionReplay(t *testing.T) {
 			receiver.files.Answer(1, true)
 			// A corrupt relay response cannot decide the authenticated offer.
 			if tc.result == "done" {
-				bad := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					var req struct{ Nonce string }
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-						t.Error(err)
-						return
-					}
-					json.NewEncoder(w).Encode(map[string]any{
-						"Nonce": req.Nonce,
-						"Items": []mailbox.Item{{ID: items[0].ID, Blob: []byte("corrupt")}},
-					})
-				}))
-				defer bad.Close()
 				x := receiver
-				x.remote.Origin, x.remote.HTTP = bad.URL, bad.Client()
+				x.link = badDownload{receiver.link}
 				if err := b.receiveLetter(x, items[0]); !errors.Is(err, mailbox.ErrInvalid) {
 					t.Fatal("relay corruption", err)
 				}
@@ -113,7 +107,7 @@ func TestMailboxAttachmentDecisionReplay(t *testing.T) {
 			if len(replies) != 1 || replies[0].ID != (letter{Kind: tc.result, ID: p.ID}).tag(sender.Keys.Public) {
 				t.Fatal("wrong receipt", tc.result)
 			}
-			if _, err := sender.remote.Do(t.Context(), "drop", replies[0]); err != nil {
+			if _, err := sender.link.Do(t.Context(), sender.peer, "drop", replies[0]); err != nil {
 				t.Fatal(err)
 			}
 		})

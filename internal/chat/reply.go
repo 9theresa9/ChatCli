@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/network"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 )
@@ -82,7 +83,7 @@ func (n *Client) Reply(number int, body string) (string, error) {
 	if err != nil {
 		return "", errors.New("Cannot read private history. Check storage.")
 	}
-	if len(rows) != 1 || rows[0].Number != number {
+	if len(rows) != 1 || rows[0].Number != number || rows[0].Recalled {
 		return "", ErrReplyNumber
 	}
 	author := id
@@ -120,6 +121,12 @@ func (r *Room) Reply(number int, body string) error {
 		}
 	}
 	_, text := splitStamp(p.Text)
+	if err := r.store.View(func(tx *history.Tx) error { return project(tx, "room", roomTarget(p), number, &text, &p.Display) }); err != nil {
+		return r.corrupt()
+	}
+	if p.Deleted || p.Hidden || p.Recalled {
+		return ErrReplyNumber
+	}
 	_, text = SplitQuote(text)
 	_, text = displayBody(text)
 	if err := r.sendLocked(quote(number, p.Author, text).String() + " " + body); err != nil {

@@ -218,6 +218,12 @@ func (n *Client) Search(q *Search) error {
 				if err != nil {
 					return err
 				}
+				if err = n.displayDirect(tx, id, &row); err != nil {
+					return err
+				}
+				if row.Deleted || row.Hidden || row.Recalled {
+					continue
+				}
 				author, alias := id, contact.Alias
 				if row.Sent {
 					author, alias = n.Self(), ""
@@ -249,6 +255,18 @@ func (r *Room) Search(q *Search, slot int) error {
 			return ErrHistoryLocked
 		}
 		p, err := r.read(i - 1)
+		var name string
+		var at int64
+		var text string
+		if err == nil && !p.Deleted {
+			at, text = splitStamp(p.Text)
+			original, _ := displayPost(text)
+			err = r.store.View(func(tx *history.Tx) error { return project(tx, "room", roomTarget(p), i, &text, &p.Display) })
+			if p.Edited {
+				text = RoomText(original, text)
+			}
+			name, text = displayPost(text)
+		}
 		if err != nil {
 			err = r.corrupt()
 		}
@@ -256,8 +274,9 @@ func (r *Room) Search(q *Search, slot int) error {
 		if err != nil {
 			return fmt.Errorf("Room history unavailable. Sync and writes stopped. Check storage. %w", err)
 		}
-		at, text := splitStamp(p.Text)
-		name, text := displayPost(text)
+		if p.Deleted || p.Hidden || p.Recalled {
+			continue
+		}
 		q.consider(SearchHit{Conversation: label, Number: i, At: at, Text: text}, p.Author, name, "", p.Author == r.self)
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/mailbox"
 	"github.com/9theresa9/ChatCli/internal/transfer"
+	"github.com/libp2p/go-libp2p/core/crypto"
 )
 
 type letter struct {
@@ -23,25 +24,32 @@ func (l letter) tag(key [32]byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%x/%s/%s", key, l.Kind, l.ID))))
 }
 
+type relayTransport interface {
+	Do(ctx context.Context, other, op string, item mailbox.Item) ([]mailbox.Item, error)
+}
+
 type exchange struct {
 	*subscription
-	remote mailbox.Remote
-	files  *transfer.Hub
+	peer  string
+	self  string
+	key   crypto.PrivKey
+	link  relayTransport
+	files *transfer.Hub
 }
 
 func (x exchange) send(l letter, data []byte) (int64, error) {
 	tag := l.tag(x.Keys.Remote)
 	plain := encoded(l)
 	defer clear(plain)
-	i, e := x.Keys.Seal(x.remote.Sign, x.remote.Self, x.remote.Peer, tag, plain, data)
+	i, e := x.Keys.Seal(x.key, x.self, x.peer, tag, plain, data)
 	if e != nil {
 		return 0, e
 	}
-	items, e := x.remote.Do(x.ctx, "put", i)
+	items, e := x.link.Do(x.ctx, x.peer, "put", i)
 	if e != nil {
 		return 0, e
 	}
-	if len(items) != 1 || items[0].ID != tag || !items[0].Verify(x.remote.Self, x.remote.Peer) {
+	if len(items) != 1 || items[0].ID != tag || !items[0].Verify(x.self, x.peer) {
 		return 0, mailbox.ErrInvalid
 	}
 	return items[0].Expiry, nil
@@ -49,7 +57,7 @@ func (x exchange) send(l letter, data []byte) (int64, error) {
 
 // Give slow relays a finite share of the serial poller, including all
 // receipt uploads and drops. Only the local copy has a round deadline.
-func (n *Client) syncMailbox(id string, s *subscription) error {
+func (n *Client) syncMailbox(id string, s *subscription, link *mailbox.Link) error {
 	ctx, cancel := context.WithTimeout(s.ctx, 45*time.Second)
 	defer cancel()
 	s.ctx = ctx
@@ -60,8 +68,8 @@ func (n *Client) syncMailbox(id string, s *subscription) error {
 	if files == nil {
 		return denied
 	}
-	x := exchange{s, mailbox.Remote{Origin: s.Origin, Self: n.Self(), Peer: id, Sign: n.office.key, HTTP: s.http}, files}
-	incoming, e := x.remote.Do(s.ctx, "list", mailbox.Item{})
+	x := exchange{s, id, n.Self(), n.office.key, link, files}
+	incoming, e := x.link.Do(s.ctx, x.peer, "list", mailbox.Item{})
 	if e != nil {
 		return e
 	}
@@ -77,7 +85,7 @@ func (n *Client) syncMailbox(id string, s *subscription) error {
 	if online || !s.Ready {
 		return issue
 	}
-	rows, read, e := n.outgoing(id, s.First, &s.readCursor)
+	rows, read, e := n.outgoing(id, s.First, &s.cursor)
 	if e != nil {
 		return e
 	}
@@ -127,7 +135,7 @@ func (n *Client) connected(id string) bool {
 	return n.sessions[id] != nil || n.dialing[id] || !n.known[id]
 }
 func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
-	id := x.remote.Peer
+	id := x.peer
 	raw, e := x.Keys.Open(i, id, n.Self())
 	if e != nil {
 		return e
@@ -153,7 +161,7 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 		if fresh {
 			// A full or detached terminal must not stall signed receipts.
 			select {
-			case n.events <- Event{Kind: Notice, Text: "Mailbox message saved. Open /chats."}:
+			case n.events <- Event{Kind: Notice, Text: "Relayed message saved. Open /chats."}:
 			default:
 			}
 		}
@@ -175,7 +183,7 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 			return e
 		}
 		if answer == "accept" {
-			items, e := x.remote.Do(x.ctx, "get", mailbox.Item{ID: i.ID})
+			items, e := x.link.Do(x.ctx, x.peer, "get", mailbox.Item{ID: i.ID})
 			if e != nil {
 				return e
 			}
@@ -215,7 +223,7 @@ func (n *Client) receiveLetter(x exchange, i mailbox.Item) error {
 			return e
 		}
 	}
-	_, e = x.remote.Do(x.ctx, "drop", mailbox.Item{ID: i.ID})
+	_, e = x.link.Do(x.ctx, x.peer, "drop", mailbox.Item{ID: i.ID})
 	return e
 }
 
@@ -224,8 +232,11 @@ type pendingRead struct {
 	id    string
 }
 
-// A bounded window prevents a disconnected mailbox from scanning the archive.
-func (n *Client) outgoing(id string, first int, cursor *uint64) ([]DirectRow, pendingRead, error) {
+type relayCursor struct{ text, read uint64 }
+
+// Each pass is bounded. Wrap both cursors because deleting messages can
+// compact either queue while a relay request is in flight.
+func (n *Client) outgoing(id string, first int, cursor *relayCursor) ([]DirectRow, pendingRead, error) {
 	var rows []DirectRow
 	var read pendingRead
 	e := n.vault.View(func(t *history.Tx) error {
@@ -233,7 +244,10 @@ func (n *Client) outgoing(id string, first int, cursor *uint64) ([]DirectRow, pe
 		if ok, e := t.Get("log/"+id, &log); !ok || e != nil || !log.Verified {
 			return denied
 		}
-		for q := log.Out; q.Head < log.Out.Tail && q.Head-log.Out.Head < 64 && len(rows) < 8; q.Head++ {
+		q := log.Out
+		q.Head = max(q.Head, cursor.text)
+		start := q.Head
+		for ; q.Head < q.Tail && q.Head-start < 64 && len(rows) < 8; q.Head++ {
 			pos, e := q.front(t, "out/"+id)
 			if e != nil {
 				return e
@@ -242,7 +256,7 @@ func (n *Client) outgoing(id string, first int, cursor *uint64) ([]DirectRow, pe
 			if ok, e := t.Get(privateKey(id, pos), &ref); !ok || e != nil {
 				return history.ErrLocked
 			}
-			if ref.State != "Pending" {
+			if ref.Deleted || ref.State != "Pending" {
 				continue
 			}
 			r, e := readDirect(t, id, pos)
@@ -253,10 +267,18 @@ func (n *Client) outgoing(id string, first int, cursor *uint64) ([]DirectRow, pe
 				rows = append(rows, r)
 			}
 		}
+		// Keep retrying the first eligible message until a signed receipt
+		// or a successful upload advances its state.
+		if len(rows) == 0 {
+			cursor.text = q.Head
+			if q.Head >= q.Tail {
+				cursor.text = 0
+			}
+		}
 		// Skip direct-only entries without consuming them. Pause on an
 		// eligible receipt until the relay confirms it or direct delivery wins.
-		q := log.Reads
-		q.Head = max(q.Head, *cursor)
+		q = log.Reads
+		q.Head = max(q.Head, cursor.read)
 		for inspected := 0; q.Head < q.Tail && inspected < 64; inspected++ {
 			pos, e := q.front(t, "reads/"+id)
 			if e != nil {
@@ -267,6 +289,11 @@ func (n *Client) outgoing(id string, first int, cursor *uint64) ([]DirectRow, pe
 				if e != nil {
 					return e
 				}
+				if row.Deleted {
+					q.Head++
+					cursor.read = q.Head
+					continue
+				}
 				if row.Sent {
 					return history.ErrLocked
 				}
@@ -274,7 +301,10 @@ func (n *Client) outgoing(id string, first int, cursor *uint64) ([]DirectRow, pe
 				break
 			}
 			q.Head++
-			*cursor = q.Head
+			cursor.read = q.Head
+		}
+		if q.Head >= q.Tail {
+			cursor.read = 0
 		}
 		return nil
 	})
@@ -333,7 +363,7 @@ func (n *Client) hostedStatus(id, msg, state string, until int64) error {
 			return denied
 		}
 		if state == "Queued" {
-			if ref.State != "Pending" {
+			if ref.Deleted || ref.State != "Pending" {
 				return nil
 			}
 			ref.State, ref.Until = state, until
@@ -352,7 +382,7 @@ func (n *Client) hostedStatus(id, msg, state string, until int64) error {
 			if ok, e := t.Get(privateKey(id, p), &head); !ok || e != nil {
 				return history.ErrLocked
 			}
-			if head.State != "Delivered" && head.State != "Read" {
+			if !head.Deleted && head.State != "Delivered" && head.State != "Read" {
 				break
 			}
 			if e = l.Out.pop(t, "out/"+id); e != nil {
