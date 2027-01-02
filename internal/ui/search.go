@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,9 +10,24 @@ import (
 	"github.com/9theresa9/ChatCli/internal/chat"
 )
 
-const searchHelp = "/search words from:name after:YYYY-MM-DD before:YYYY-MM-DD\nUse any filter. Dates or RFC3339 are inclusive. page:2 for older records.\nscope:current or scope:private. In rooms also scope:rooms or scope:all."
+const searchHelp = "/search words from:name after:YYYY-MM-DD before:YYYY-MM-DD\nUse any filter. Dates or RFC3339 are inclusive. /search next continues. page:2 skips a 256-record window.\nscope:current or scope:private. In rooms also scope:rooms or scope:all."
 
-func searchResults(q *chat.Search) string {
+func (u *console) startSearch(line string) (*chat.Search, error) {
+	args := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/search"))
+	if args == "next" {
+		if u.nextSearch == nil {
+			return nil, errors.New("No next page. Start a new search.")
+		}
+		// Keep the cursor available if the user cancels a room prompt.
+		next := *u.nextSearch
+		return &next, nil
+	}
+	u.nextSearch = nil
+	return chat.ParseSearch(args)
+}
+
+func (u *console) searchResults(q *chat.Search) string {
+	u.nextSearch = q.Next()
 	var lines []string
 	for _, h := range q.Hits {
 		at := "unknown time"
@@ -23,11 +39,8 @@ func searchResults(q *chat.Search) string {
 	if len(lines) == 0 {
 		lines = append(lines, "No matches on this page.")
 	}
-	if q.Truncated {
-		lines = append(lines, "Showing 8 matches. Narrow the filters for more.")
-	}
-	if q.Older {
-		lines = append(lines, fmt.Sprintf("Older records: add page:%d", q.Page+1))
+	if u.nextSearch != nil {
+		lines = append(lines, "More: /search next")
 	}
 	return strings.Join(lines, "\n")
 }
@@ -36,7 +49,7 @@ func (u *console) search(line string) string {
 	if u.Client == nil || !u.Persistent() {
 		return chat.ErrHistoryLocked.Error()
 	}
-	q, err := chat.ParseSearch(strings.TrimPrefix(strings.TrimSpace(line), "/search"))
+	q, err := u.startSearch(line)
 	if err != nil {
 		return err.Error()
 	}
@@ -46,7 +59,7 @@ func (u *console) search(line string) string {
 	if err := u.Search(q); err != nil {
 		return err.Error()
 	}
-	return searchResults(q)
+	return u.searchResults(q)
 }
 
 type roomSearch struct {
@@ -59,7 +72,7 @@ func (u *roomUI) search(line string) {
 	m := &u.editor
 	m.overlay = ""
 	u.note = ""
-	q, err := chat.ParseSearch(strings.TrimPrefix(line, "/search"))
+	q, err := m.startSearch(line)
 	if err != nil {
 		u.note = err.Error()
 		return
@@ -88,7 +101,7 @@ func (u *roomUI) search(line string) {
 		}
 		prompt := &roomSearch{query: q}
 		for _, slot := range slots {
-			if slot != max(1, u.slot) {
+			if slot != max(1, u.slot) && q.IncludesRoom(slot) {
 				prompt.remaining = append(prompt.remaining, slot)
 			}
 		}
@@ -98,7 +111,7 @@ func (u *roomUI) search(line string) {
 			return
 		}
 	}
-	m.overlay = searchResults(q)
+	m.overlay = m.searchResults(q)
 }
 
 // Other slots are unlocked one at a time without discovery. The active
@@ -149,7 +162,7 @@ func (u *roomUI) searchKey(k tea.KeyPressMsg) {
 		u.note = ""
 		p.remaining = p.remaining[1:]
 		if len(p.remaining) == 0 {
-			m.overlay = searchResults(p.query)
+			m.overlay = m.searchResults(p.query)
 			if p.skipped > 0 {
 				m.overlay += fmt.Sprintf("\nSkipped %d locked room(s).", p.skipped)
 			}

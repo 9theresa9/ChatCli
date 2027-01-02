@@ -15,6 +15,7 @@ import (
 )
 
 type console struct {
+	nextSearch  *chat.Search
 	pendingCode *codeDraft
 	idle        *idleLock
 	alerts      *alerts

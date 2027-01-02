@@ -30,6 +30,11 @@ func (o *Options) initAlerts() error {
 		o.Desktop = desktopNotice
 	}
 	o.alerts = &alerts{mode: "off", desktop: o.Desktop}
+	if o.idle != nil {
+		if err := o.idle.load(o.Dir, o.alerts); err != nil {
+			return err
+		}
+	}
 	return o.Extensions.OnMessage(o.alerts.receive)
 }
 

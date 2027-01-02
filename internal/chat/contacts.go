@@ -7,6 +7,8 @@ import (
 )
 
 func (n *Client) Trust(idText, alias string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if n.guided || !textsafe.Printable(alias, 24) {
 		return "Invalid alias"
 	}
@@ -66,6 +68,8 @@ func (n *Client) SetColor(i int) bool {
 }
 
 func (n *Client) Sender(id string, color int) (string, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	p := n.Snapshot()
 	f, ok := p.Friends[id]
 	if !ok {

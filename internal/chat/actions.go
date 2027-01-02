@@ -100,7 +100,10 @@ func (s changes) next(kind, target, actor, body string) (string, error) {
 	return text, nil
 }
 
-func applyChange(tx *history.Tx, scope, actor string, c change) error {
+func applyChange(tx *history.Tx, scope, actor string, c change, number int) error {
+	if err := appendAction(tx, scope, number, c); err != nil {
+		return err
+	}
 	if !c.hidden() {
 		return nil
 	}

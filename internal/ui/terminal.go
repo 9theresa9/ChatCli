@@ -160,6 +160,9 @@ func interact(o Options, direct bool) error {
 	notice := ""
 	for {
 		l := &launch{idle: o.idle, alerts: o.alerts, extensions: o.Extensions, owner: o.session, hosted: o.session != nil, background: bg, prompt: notice != "" || bg != nil, dir: o.Dir, companion: loadName(o.Dir), notice: notice, plain: o.Plain, look: loadLook(o.Dir)}
+		if bg != nil {
+			l.companion = bg.DisplayName()
+		}
 		notice = ""
 		app := &launcher{launch: l}
 		var initial *privatePrompt
@@ -250,7 +253,7 @@ func run(o Options, l *launch) error {
 		defer n.Close()
 	}
 	o.session.set(l.background)
-	u := &console{idle: o.idle, alerts: o.alerts, extensions: o.Extensions, hosted: o.session != nil, dir: o.Dir, Client: n, name: loadName(o.Dir), plain: o.Plain || o.Line}
+	u := &console{idle: o.idle, alerts: o.alerts, extensions: o.Extensions, hosted: o.session != nil, dir: o.Dir, Client: n, name: n.DisplayName(), plain: o.Plain || o.Line}
 	if o.Line {
 		return u.lines()
 	}

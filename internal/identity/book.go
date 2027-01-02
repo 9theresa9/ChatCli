@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/textsafe"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -23,13 +24,15 @@ type Profile struct {
 	Friends map[string]Contact
 }
 type Book struct {
-	mu      sync.RWMutex
-	path    string
-	Self    peer.ID
-	profile Profile
+	mu        sync.RWMutex
+	protected bool
+	vault     *history.Store
+	path      string
+	Self      peer.ID
+	profile   Profile
 }
 
-// Open loads public preferences for an identity already unlocked by the caller.
+// Open reads the legacy profile for migration.
 // Private keys never enter the profile or an unencrypted device file.
 func Open(dir string, id peer.ID) (*Book, error) {
 	if id.Validate() != nil {
@@ -63,6 +66,10 @@ func Open(dir string, id peer.ID) (*Book, error) {
 	if len(raw) > limit {
 		return nil, errors.New("invalid profile")
 	}
+	if string(raw) == protectedProfile {
+		b.protected = true
+		return b, nil
+	}
 	if json.Unmarshal(raw, &b.profile) != nil || b.profile.Color < 1 || b.profile.Color > 10 || b.profile.Friends == nil || len(b.profile.Friends) > 10 {
 		return nil, errors.New("bad profile")
 	}
@@ -73,6 +80,43 @@ func Open(dir string, id peer.ID) (*Book, error) {
 		}
 	}
 	return b, nil
+}
+
+const protectedProfile = `{"Encrypted":true}`
+
+// Protect moves the validated legacy book into the unlocked private database.
+// If interrupted between commit and replacement, only a matching legacy copy is retired.
+func (b *Book) Protect(vault *history.Store) error {
+	info, err := os.Lstat(b.path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	var stored Profile
+	err = vault.Update(func(tx *history.Tx) error {
+		ok, err := tx.Get("identity/profile", &stored)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			if b.protected {
+				return history.ErrLocked
+			}
+			stored = b.profile
+			return tx.Put("identity/profile", stored)
+		}
+		if stored.Friends == nil || !b.protected && info != nil && (stored.Color != b.profile.Color || !maps.Equal(stored.Friends, b.profile.Friends)) {
+			return errors.New("Conflicting private profiles. Check your backup.")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !b.protected && !b.replace([]byte(protectedProfile)) {
+		return errors.New("Cannot retire plaintext profile. Check storage.")
+	}
+	b.profile, b.vault, b.protected = stored, vault, true
+	return nil
 }
 
 func (b *Book) Snapshot() Profile {
@@ -90,24 +134,30 @@ func (b *Book) Save(p Profile) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p.Friends = maps.Clone(p.Friends)
-	if b.path != "" && !b.write(p) {
-		return false
+	if b.vault != nil {
+		if err := b.vault.Update(func(tx *history.Tx) error { return tx.Put("identity/profile", p) }); err != nil {
+			return false
+		}
+	} else if b.path != "" {
+		raw, err := json.Marshal(p)
+		if b.protected || err != nil || !b.replace(raw) {
+			return false
+		}
 	}
 	b.profile = p
 	return true
 }
 
-func (b *Book) write(p Profile) bool {
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return false
-	}
+func (b *Book) replace(raw []byte) bool {
 	f, err := os.CreateTemp(filepath.Dir(b.path), "profile-")
 	if err != nil {
 		return false
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write(raw)
+	if err == nil {
+		err = f.Sync()
+	}
 	if f.Close() != nil || err != nil || os.Rename(f.Name(), b.path) != nil {
 		return false
 	}

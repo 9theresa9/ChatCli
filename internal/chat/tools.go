@@ -176,14 +176,34 @@ func (r *Room) Entries(end int) ([]Entry, error) {
 	return list, nil
 }
 func (n *Client) Diagnostics() string {
-	chats := n.Chats()
-	online := 0
-	for _, c := range chats {
-		if c.Online {
-			online++
+	n.mu.Lock()
+	id, lan, paused := n.focus, n.lan, n.wifiPausedLocked()
+	online, known, dialing := len(n.sessions), len(n.known), len(n.dialing)
+	radar := n.radar != nil
+	n.mu.Unlock()
+	s := fmt.Sprintf("LAN %t · Wi-Fi paused %t · %d/%d peers online · %d connecting", lan, paused, online, known, dialing)
+	switch {
+	case paused:
+		s += "\nNetwork changed. Use /home then /lock before selecting Wi-Fi."
+	case !lan:
+		s += "\nLocal only. Select Wi-Fi for delivery."
+	case radar:
+		s += "\nDiscovery active · retry scan every 2s. Check subnet and client isolation."
+	default:
+		s += "\nManual connection. Use /addr and /connect."
+	}
+	if n.vault != nil && id != "" {
+		var l directLog
+		err := n.vault.View(func(tx *history.Tx) error { _, err := tx.Get("log/"+id, &l); return err })
+		if err != nil || l.Out.Head > l.Out.Tail || l.Reads.Head > l.Reads.Tail {
+			return s + "\nQueue unavailable. Check storage."
+		}
+		s += fmt.Sprintf("\nSelected chat · %d pending deliveries · %d pending read receipts", l.Out.Tail-l.Out.Head, l.Reads.Tail-l.Reads.Head)
+		if hint := n.RelayHint(); hint != "" && n.Focus() == id {
+			s += "\n" + hint
 		}
 	}
-	return fmt.Sprintf("LAN %t · Wi-Fi paused %t · %d/%d peers online · %s", n.LAN(), n.WiFiPaused(), online, len(chats), n.RelayHint())
+	return s
 }
 func (r *Room) Diagnostics() string {
 	r.mu.Lock()

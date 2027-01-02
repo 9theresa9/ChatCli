@@ -77,7 +77,7 @@ The default is `scope:current`. Supply a keyword, a sender or a date filter. Bot
 
 Use `from:me`, a full case-sensitive device ID, `from:#abcdefgh` for its last eight characters, a nickname, a private alias or a displayed sender name. Quote names containing spaces. Room names attached to messages are self-reported labels. Use full fingerprints to verify identity.
 
-Each page scans up to 256 messages per conversation, starting with the most recent local entries. Add `page:2` for the preceding block. Results show up to eight short excerpts ordered by message time. Narrow the filters if more match. Each extra room requires a masked passphrase prompt. Enter skips that room and Esc cancels the search. Other rooms open offline and close after each scan. Searching creates no plaintext index, sends no query to peers and never marks messages read. Results are visible on screen and may remain in terminal scrollback.
+Each page scans up to 256 messages per conversation, starting with the most recent local entries. Add `page:2` for the preceding block. Results show up to eight short excerpts ordered by message time. Use `/search next` to continue within that window and then move on to older windows. Each extra room requires a masked passphrase prompt. Enter skips that room and Esc cancels the search. Other rooms open offline and close after each scan. Searching creates no plaintext index, sends no query to peers and never marks messages read. Results are visible on screen and may remain in terminal scrollback.
 
 Use the **local number** shown by `/history` in the source conversation. Switch to that conversation before replying to a search hit. Each reply includes the local reference, the author's device nickname and up to 48 characters of context. Numbers can differ between devices. The quote is part of the sender's message and counts toward its byte limit. Older clients can display it as text. The quote represents what the sender wrote and cannot authenticate the original author. Rooms refuse quotes from before any current member joined.
 
@@ -99,7 +99,7 @@ Use `chatcli -foreground` for a standalone session. The legacy `-dir`, `-advance
 
 ### Private alerts
 
-Use `/notify` at home or in a chat to see the current mode. Settings last for the running process, including across terminal reattachment. A new process starts with `/notify off`.
+Use `/notify` at home or in a chat to see the current mode. Settings last for the running process, including across terminal reattachment. A new process starts with `/notify off` unless you explicitly save preferences. Use `/settings` to inspect options, `/settings save` to remember notifications and auto-lock, and `/settings reset` to restore defaults on next launch.
 
 - `/notify bell` rings an attached terminal if it supports the bell.
 - `/notify desktop` works even after detaching while private chat is unlocked. Linux needs a desktop session and a trusted system installation of `notify-send`. Windows uses the system notification sound.
@@ -145,11 +145,11 @@ Set `CHATCLI_AI_PROVIDER` and `CHATCLI_AI_MODEL` before starting ChatCli. For ex
 
 ## Privacy and backups
 
-Use `/autolock 15` for a 15-minute idle lock in this process, including detached time. It defaults to off. Stop ChatCli before `chatcli check [room N]`, `chatcli passwd [room N]`, `chatcli backup FILE` or `chatcli -dir NEW_DIRECTORY restore FILE`. Private signing keys move into the encrypted store upon unlock. Keep copies of old data protected and never run a restored identity alongside the original. See [backup, restore and key storage](docs/security.md).
+Use `/autolock 15` for a 15-minute idle lock in this process, including detached time. It defaults to off. Use `/diag` in a chat to check delivery backlog and network state without printing message text. Stop ChatCli before `chatcli check [room N]`, `chatcli passwd [room N]`, `chatcli backup FILE` or `chatcli -dir NEW_DIRECTORY restore FILE`. Private signing keys move into the encrypted store upon unlock. Keep copies of old data protected and never run a restored identity alongside the original. See [backup, restore and key storage](docs/security.md).
 
 - Use a long, unique passphrase of at least eight characters. **Lost passphrases cannot be recovered.** Private chats and rooms use separate identities and encrypted local archives.
 - Wi-Fi discovery advertises your public device ID, color, and connection port. Your chosen name travels with messages. Names and colors can be copied. Verify identities by fingerprint.
-- Set a display name with `/name Luna`. Use `/avatar` to choose a character and color. Characters stay local. Messages keep the color you chose when you sent them. The display name is stored in plaintext in `companion.name`.
+- Set a display name with `/name Luna`. Use `/avatar` to choose a character and color. Characters stay local. Messages keep the color you chose when you sent them. A name set before private setup stays in `companion.name` until first private unlock. After migration, unlock private chat before renaming or using the private name in rooms.
 - Protect the entire data directory, including device keys, settings, and any exported or older plaintext files. The default is `%APPDATA%\ChatCli` on Windows and `$XDG_CONFIG_HOME/ChatCli` or `~/.config/ChatCli` on Linux.
 - Slot 1 keeps its original `room.db` and `data/` paths. Additional slots store their databases and shards under `rooms/N/`. Local slot numbers and file metadata are visible. Room names stay encrypted.
 - Before upgrading or backing up, run `chatcli stop`, close standalone sessions, and copy the entire directory. Older versions cannot read an upgraded room index.

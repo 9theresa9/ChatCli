@@ -162,7 +162,7 @@ func (n *Client) persist(id string, m directMessage, sent, pending bool) (bool, 
 			return denied
 		}
 		muted = log.Muted
-		if e := applyChange(tx, id, actor, c); e != nil {
+		if e := applyChange(tx, id, actor, c, log.Count); e != nil {
 			return e
 		}
 		state := ""
