@@ -33,7 +33,14 @@ func burn(store *history.Store, scope string, seconds int) error {
 	return store.Update(func(tx *history.Tx) error { return tx.Put("burn/"+scope, seconds) })
 }
 func (n *Client) Burn(seconds int) error { return burn(n.vault, n.Focus(), seconds) }
-func (r *Room) Burn(seconds int) error   { return burn(r.store, "room", seconds) }
+func (r *Room) Burn(seconds int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ctx.Err() != nil || r.damaged {
+		return ErrHistoryLocked
+	}
+	return burn(r.store, "room", seconds)
+}
 
 func expire(store *history.Store, now time.Time, remove func(expiry) error) error {
 	var list []expiry

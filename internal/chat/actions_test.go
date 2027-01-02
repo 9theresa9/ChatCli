@@ -152,3 +152,35 @@ func TestRoomChangesReadersAndDeviceRemoval(t *testing.T) {
 	checkRoom(t, a.Send("later"))
 	eventuallyRoom(t, func() bool { p := b.View(0).Posts; return len(p) == 1 && p[0].Text == "later" && p[0].Number == 4 })
 }
+
+func TestRoomActionBoundaries(t *testing.T) {
+	r, err := unlockRoom(t.TempDir(), []byte("test passphrase"), true, 1)
+	checkRoom(t, err)
+	defer r.Close()
+	checkRoom(t, r.Create("Boundaries"))
+	checkRoom(t, r.Send("before"))
+	literal := `[sender "Peer"] literal`
+	checkRoom(t, r.Change("edit", 1, literal))
+	if r.Star(2, true) == nil {
+		t.Fatal("starred control")
+	}
+	if _, err := r.Readers(2); err == nil {
+		t.Fatal("readers for control")
+	}
+	checkRoom(t, r.Reply(1, "reply"))
+	rows := r.View(0).Posts
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	if q, _ := SplitQuote(rows[1].Text); q.Snippet != literal {
+		t.Fatal("lost literal", q)
+	}
+	checkRoom(t, r.Change("recall", 1, ""))
+	if r.Star(1, true) == nil {
+		t.Fatal("starred recall")
+	}
+	r.damaged = true
+	if r.Preference("pin", true) == nil || r.Burn(5) == nil || r.Star(3, true) == nil {
+		t.Fatal("wrote damaged room")
+	}
+}

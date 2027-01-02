@@ -34,6 +34,11 @@ func (n *Client) Preference(name string, on bool) error {
 	return e
 }
 func (r *Room) Preference(name string, on bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ctx.Err() != nil || r.damaged {
+		return ErrHistoryLocked
+	}
 	var key string
 	switch name {
 	case "mute":
@@ -48,14 +53,17 @@ func (r *Room) Preference(name string, on bool) error {
 func (r *Room) Readers(num int) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ctx.Err() != nil || num < 1 || num > r.store.Count() {
+	if r.ctx.Err() != nil || r.damaged || num < 1 || num > r.store.Count() {
 		return "", ErrReplyNumber
 	}
 	p, err := r.read(num - 1)
 	if err != nil {
 		return "", r.corrupt()
 	}
-	if p.Author != r.self || p.Deleted {
+	if err := r.displayPost(&p, num); err != nil {
+		return "", r.corrupt()
+	}
+	if p.Author != r.self || p.Deleted || p.Hidden || p.Recalled {
 		return "", ErrReplyNumber
 	}
 	var a audience
@@ -76,14 +84,15 @@ func (r *Room) Readers(num int) (string, error) {
 	return fmt.Sprintf("Read (%d): %s\nUnread (%d): %s", len(read), strings.Join(read, ", "), len(unread), strings.Join(unread, ", ")), nil
 }
 func (n *Client) Readers(num int) (string, error) {
-	rows, err := n.History(num, 1)
+	id := n.Focus()
+	rows, err := n.directHistory(id, num, 1)
 	if err != nil {
 		return "", err
 	}
-	if len(rows) != 1 || rows[0].Number != num || !rows[0].Sent {
+	if len(rows) != 1 || rows[0].Number != num || !rows[0].Sent || rows[0].Recalled {
 		return "", ErrReplyNumber
 	}
-	return fmt.Sprintf("#%d %s: %s", num, Nickname(n.Focus()), rows[0].State), nil
+	return fmt.Sprintf("#%d %s: %s", num, Nickname(id), rows[0].State), nil
 }
 
 func star(store *history.Store, scope string, num int, on bool) error {
@@ -102,11 +111,14 @@ func (n *Client) Star(num int, on bool) error {
 func (r *Room) Star(num int, on bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if num < 1 || num > r.store.Count() {
+	if r.ctx.Err() != nil || r.damaged || num < 1 || num > r.store.Count() {
 		return ErrReplyNumber
 	}
 	p, err := r.read(num - 1)
-	if err != nil || p.Deleted {
+	if err != nil || r.displayPost(&p, num) != nil {
+		return r.corrupt()
+	}
+	if p.Hidden || p.Recalled || p.Deleted {
 		return ErrReplyNumber
 	}
 	r.window = nil

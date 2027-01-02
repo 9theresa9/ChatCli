@@ -421,7 +421,7 @@ func (r *Room) link(raw net.Conn, addr string, want peer.ID) {
 		}
 		mirror = incoming.Mirror
 		ackReceipt = incoming.Receipt
-		advanced := page.Receipt != nil || incoming.Receipt != nil || page.Next != cursor || incoming.Next != ack
+		advanced := page.Mirror != nil && page.Mirror.Index != 0 || mirror != nil && mirror.Index != 0 || page.Receipt != nil || incoming.Receipt != nil || page.Next != cursor || incoming.Next != ack
 		cursor = page.Next
 		expected = cursor
 		ack = incoming.Next

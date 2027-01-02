@@ -90,7 +90,10 @@ func (n *Client) Reply(number int, body string) (string, error) {
 	if rows[0].Sent {
 		author = n.Self()
 	}
-	_, original := SplitQuote(rows[0].Text)
+	original := rows[0].Text
+	if !rows[0].Edited {
+		_, original = SplitQuote(original)
+	}
 	text := quote(number, author, original).String() + " " + body
 	if problem := n.SendTo(id, text); problem != "" {
 		return "", errors.New(problem)
@@ -127,8 +130,10 @@ func (r *Room) Reply(number int, body string) error {
 	if p.Deleted || p.Hidden || p.Recalled {
 		return ErrReplyNumber
 	}
-	_, text = SplitQuote(text)
-	_, text = displayBody(text)
+	if !p.Edited {
+		_, text = SplitQuote(text)
+		_, text = displayBody(text)
+	}
 	if err := r.sendLocked(quote(number, p.Author, text).String() + " " + body); err != nil {
 		return errors.New("Reply not saved. Check message length and storage.")
 	}

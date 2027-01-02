@@ -80,7 +80,7 @@ func (n *Client) LinkDevice(id string, on bool) error {
 func (r *Room) LinkDevice(id string, on bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ctx.Err() != nil || r.self == id || !r.meta.List.allows(id, r.meta.List.Version) {
+	if r.ctx.Err() != nil || r.damaged || r.self == id || !r.meta.List.allows(id, r.meta.List.Version) {
 		return denied
 	}
 	return r.store.Update(func(tx *history.Tx) error { return tx.Put("device/"+roomLink(id, r.meta.List), on) })
@@ -232,7 +232,7 @@ type copyRow struct {
 }
 
 func (n *Client) Copies(end int, remove bool) (string, error) {
-	if n.vault == nil || end < 0 {
+	if n.vault == nil || end < 0 || remove && end == 0 {
 		return "", denied
 	}
 	var lines []string

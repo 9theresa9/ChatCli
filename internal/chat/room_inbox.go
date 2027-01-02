@@ -119,16 +119,16 @@ func (r *Room) Summary() (Conversation, error) {
 		}
 		return nil
 	}); err != nil {
-		return Conversation{}, err
+		return Conversation{}, r.corrupt()
 	}
 	count := r.store.Count()
 	for i := count; i > max(0, count-16); i-- {
 		p, err := r.read(i - 1)
 		if err != nil {
-			return Conversation{}, err
+			return Conversation{}, r.corrupt()
 		}
 		if err := r.displayPost(&p, i); err != nil {
-			return Conversation{}, err
+			return Conversation{}, r.corrupt()
 		}
 		if !p.Deleted && !p.Hidden {
 			c.Preview, c.Updated = snippet(p.Text, 42), p.At
