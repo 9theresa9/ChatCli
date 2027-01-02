@@ -405,3 +405,14 @@ func TestCrossedHostedOffers(t *testing.T) {
 		t.Fatal("decision lost", got, e)
 	}
 }
+
+func TestOldQueuePreservesHostedReplica(t *testing.T) {
+	j := &job{number: 1, confirmed: true, created: time.Now().Add(-8 * 24 * time.Hour).UnixMilli(), hosted: time.Now().Add(time.Hour).Unix(), offer: Packet{ID: "file"}}
+	h := &Hub{vault: &history.Store{}, scope: "peer", active: j}
+	if p, data, err := h.MailReplica(0, "file"); p.ID != "file" || data != nil || err != nil {
+		t.Fatal("live replica incorrectly withdrawn", p, err)
+	}
+	if !h.MailPending("file") {
+		t.Fatal("lost offer")
+	}
+}

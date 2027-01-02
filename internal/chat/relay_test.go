@@ -13,6 +13,15 @@ import (
 
 func connectRelay(t *testing.T, a, b *Client) {
 	t.Helper()
+	// A restarted device keeps its ID. Local shutdown does not guarantee
+	// that its peer has removed the previous session yet. Wait for that
+	// teardown before dialing once, as activate rejects duplicate IDs.
+	id := a.Self()
+	eventuallyRoom(t, func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.sessions[id] == nil
+	})
 	a.SelectPeer("")
 	a.Trust(b.Self(), "Peer")
 	b.Trust(a.Self(), "Peer")
