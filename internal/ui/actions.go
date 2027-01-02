@@ -35,7 +35,7 @@ func result(msg string, err error) string {
 	}
 	return msg
 }
-func conversationAction(c conversation, line string) (string, bool) {
+func (u *console) conversationAction(c conversation, line string) (string, bool) {
 	f := strings.Fields(line)
 	if len(f) == 0 {
 		return "", false
@@ -85,6 +85,9 @@ func conversationAction(c conversation, line string) (string, bool) {
 		}
 	case "/thread", "/stars", "/copy":
 		if cmd == "/thread" && num > 0 && body != "" {
+			if _, room := c.(*chat.Room); room {
+				body = chat.RoomText(u.name, body)
+			}
 			return result("Thread reply saved.", c.Change("thread", num, body)), true
 		}
 		if len(f) > 2 || num <= 0 && (cmd != "/stars" || arg != "") {
@@ -178,7 +181,7 @@ func (u *console) privateTools(line string) (string, bool) {
 	}); ok {
 		return text, true
 	}
-	return conversationAction(u.Client, line)
+	return u.conversationAction(u.Client, line)
 }
 
 func (u *roomUI) roomTools(line string) (string, bool) {
@@ -203,7 +206,7 @@ func (u *roomUI) roomTools(line string) (string, bool) {
 	if text, ok := u.editor.codeBlock(line, u.snapshot.Self, func(text string) error { return u.room.Send(chat.RoomText(u.editor.name, text)) }); ok {
 		return text, true
 	}
-	return conversationAction(u.room, line)
+	return u.editor.conversationAction(u.room, line)
 }
 func aiRows(c conversation) []string {
 	rows, err := c.Entries(0)

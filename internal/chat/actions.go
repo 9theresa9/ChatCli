@@ -222,16 +222,20 @@ func (r *Room) displayPost(p *Post, number int) error {
 		return nil
 	}
 	p.At, p.Text = splitStamp(p.Text)
-	name, _ := displayPost(p.Text)
+	original := p.Text
+	if c := parseChange(original); c.kind == "thread" {
+		original = c.body
+	}
 	if err := r.store.View(func(tx *history.Tx) error {
 		return project(tx, "room", roomTarget(*p), number, &p.Text, &p.Display)
 	}); err != nil {
 		return err
 	}
 	if p.Edited {
+		name, _ := displayPost(original)
 		p.Text = RoomText(name, p.Text)
 	}
-	_, p.Text = displayPost(p.Text)
+	p.Name, p.Text = displayPost(p.Text)
 	return nil
 }
 

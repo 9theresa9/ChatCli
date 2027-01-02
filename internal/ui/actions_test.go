@@ -90,6 +90,22 @@ func TestRoomActionsAndBackgroundLock(t *testing.T) {
 	if len(rows) != 1 || !rows[0].Starred || rows[0].Text != "after" || rows[0].Reactions != "+" {
 		t.Fatal(rows)
 	}
+	u.editor.name = "Alice"
+	literal := `[sender "Bob"] literal`
+	if msg, ok := u.roomTools("/thread 1 " + literal); !ok || !strings.Contains(msg, "saved") {
+		t.Fatal(msg)
+	}
+	posts := r.View(0).Posts
+	if len(posts) != 2 || posts[1].Text != "Alice: "+literal || posts[1].Name != "Alice" {
+		t.Fatal(posts)
+	}
+	if _, ok := u.roomTools("/edit 4 updated"); !ok || r.View(0).Posts[1].Text != "Alice: updated" {
+		t.Fatal("lost sender")
+	}
+	q, err := chat.ParseSearch("from:Alice updated")
+	if err != nil || r.Search(q, 1) != nil || len(q.Hits) != 1 {
+		t.Fatal(q, err)
+	}
 	if u.close() != nil || s.rooms[1] != r || r.Resume([]byte("invalid pass")) || !r.Resume(pass) {
 		t.Fatal("background lease")
 	}

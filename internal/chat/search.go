@@ -255,17 +255,8 @@ func (r *Room) Search(q *Search, slot int) error {
 			return ErrHistoryLocked
 		}
 		p, err := r.read(i - 1)
-		var name string
-		var at int64
-		var text string
-		if err == nil && !p.Deleted {
-			at, text = splitStamp(p.Text)
-			original, _ := displayPost(text)
-			err = r.store.View(func(tx *history.Tx) error { return project(tx, "room", roomTarget(p), i, &text, &p.Display) })
-			if p.Edited {
-				text = RoomText(original, text)
-			}
-			name, text = displayPost(text)
+		if err == nil {
+			err = r.displayPost(&p, i)
 		}
 		if err != nil {
 			err = r.corrupt()
@@ -277,7 +268,7 @@ func (r *Room) Search(q *Search, slot int) error {
 		if p.Deleted || p.Hidden || p.Recalled {
 			continue
 		}
-		q.consider(SearchHit{Conversation: label, Number: i, At: at, Text: text}, p.Author, name, "", p.Author == r.self)
+		q.consider(SearchHit{Conversation: label, Number: i, At: p.At, Text: p.Text}, p.Author, p.Name, "", p.Author == r.self)
 	}
 	return nil
 }

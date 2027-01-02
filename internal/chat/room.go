@@ -45,7 +45,8 @@ type roomMeta struct {
 	Color    int
 }
 type Post struct {
-	Seen                                bool `json:"-"`
+	Name                                string `json:"-"`
+	Seen                                bool   `json:"-"`
 	Display                             `json:"-"`
 	Number, Read, Delivered, Recipients int   `json:"-"`
 	At                                  int64 `json:"-"`
