@@ -6,8 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+
 	"time"
 
 	"github.com/9theresa9/ChatCli/internal/extension"
@@ -53,30 +52,7 @@ type DirectRow struct {
 	State       string
 }
 
-func randomID() string { var id [16]byte; rand.Read(id[:]); return hex.EncodeToString(id[:]) }
-func openPrivate(dir, self string, pass []byte) (*history.Store, error) {
-	path := filepath.Join(dir, "private.db")
-	var s *history.Store
-	var e error
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
-		s, e = history.Create(path, pass, []byte(self))
-	} else {
-		var meta []byte
-		s, meta, e = history.Unlock(path, pass, nil)
-		if e == nil && string(meta) != self {
-			s.Close()
-			return nil, errors.New("Private history belongs to another device")
-		}
-	}
-	if e != nil {
-		return nil, e
-	}
-	if e = s.Index(nil); e != nil {
-		s.Close()
-		return nil, e
-	}
-	return s, nil
-}
+func randomID() string                     { var id [16]byte; rand.Read(id[:]); return hex.EncodeToString(id[:]) }
 func privateKey(id string, pos int) string { return fmt.Sprintf("private/%s/%d", id, pos) }
 func readDirect(tx *history.Tx, id string, pos int) (DirectRow, error) {
 	var ref directRef

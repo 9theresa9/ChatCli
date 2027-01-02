@@ -50,13 +50,17 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 		}
 		ip = a.String()
 	}
-	load := identity.Open
+	var b *identity.Book
+	var key crypto.PrivKey
+	var vault *history.Store
+	var err error
 	if cfg.Simulation {
-		load = func(string) (*identity.Book, crypto.PrivKey, error) { return identity.Simulation() }
+		b, key, err = identity.Simulation()
+	} else {
+		vault, b, key, err = openPrivate(dir, cfg.Pass)
 	}
-	b, key, err := load(dir)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open identity or profile")
+		return nil, err
 	}
 	makeTransport := network.NewMailbox
 	if cfg.Simulation {
@@ -64,20 +68,22 @@ func openPrivateNetwork(cfg Config, join func(*Client, string) error) (*Client, 
 	}
 	transport, err := makeTransport(key)
 	if err != nil {
+		if vault != nil {
+			vault.Close()
+		}
 		return nil, fmt.Errorf("Noise initialization failed")
 	}
 	ln, err := network.Listen(ip, port)
 	if err != nil {
+		if vault != nil {
+			vault.Close()
+		}
 		return nil, fmt.Errorf("cannot bind %s:%d, check local IPv4 and port", ip, port)
 	}
 	n := &Client{extensions: cfg.Extensions, dir: dir, name: cfg.Name, sessions: make(map[string]*session), known: make(map[string]bool), boxes: make(map[string]*transfer.Hub), dialing: make(map[string]bool), Files: transfer.New(dir), adapter: cfg.Adapter, background: cfg.Background, guided: guided || cfg.ContactsOnly, devices: b, secure: transport, ln: ln, port: port, lan: lan != "", events: make(chan Event, 32), slots: make(chan struct{}, 16)}
 
 	if !cfg.Simulation {
-		n.vault, err = openPrivate(dir, n.Self(), cfg.Pass)
-		if err != nil {
-			ln.Close()
-			return nil, err
-		}
+		n.vault = vault
 		n.Files = transfer.Archived(dir, n.vault, false)
 		for id := range n.Snapshot().Friends {
 			if e := n.remember(id, false); e != nil {

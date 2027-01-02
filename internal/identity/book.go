@@ -28,62 +28,34 @@ type Book struct {
 	profile Profile
 }
 
-func Open(dir string) (*Book, crypto.PrivKey, error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, nil, err
-	}
-	keypath := filepath.Join(dir, "device.key")
-	data, err := os.ReadFile(keypath)
-	if errors.Is(err, os.ErrNotExist) {
-		key, _, e := crypto.GenerateEd25519Key(rand.Reader)
-		if e != nil {
-			return nil, nil, e
-		}
-		data, e = crypto.MarshalPrivateKey(key)
-		if e != nil {
-			return nil, nil, e
-		}
-		f, e := os.OpenFile(keypath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e != nil {
-			return nil, nil, e
-		}
-		_, e = f.Write(data)
-		ce := f.Close()
-		if e != nil {
-			return nil, nil, e
-		}
-		if ce != nil {
-			return nil, nil, ce
-		}
-	} else if err != nil {
-		return nil, nil, err
-	}
-	key, err := crypto.UnmarshalPrivateKey(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	id, err := peer.IDFromPrivateKey(key)
-	if err != nil {
-		return nil, nil, err
+// Open loads public preferences for an identity already unlocked by the caller.
+// Private keys never enter the profile or an unencrypted device file.
+func Open(dir string, id peer.ID) (*Book, error) {
+	if id.Validate() != nil {
+		return nil, errors.New("invalid identity")
 	}
 	b := &Book{path: filepath.Join(dir, "profile.json"), Self: id, profile: Profile{Color: 1, Friends: map[string]Contact{}}}
+	st, err := os.Lstat(b.path)
+	if err == nil && (!st.Mode().IsRegular() || st.Size() > 65536) {
+		return nil, errors.New("invalid profile")
+	}
 	raw, err := os.ReadFile(b.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return b, key, nil
+		return b, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if json.Unmarshal(raw, &b.profile) != nil || b.profile.Color < 1 || b.profile.Color > 10 || b.profile.Friends == nil || len(b.profile.Friends) > 10 {
-		return nil, nil, errors.New("bad profile")
+		return nil, errors.New("bad profile")
 	}
 	for k, v := range b.profile.Friends {
 		p, e := peer.Decode(k)
 		if e != nil || p.String() != k || p == id || !textsafe.Printable(v.Alias, 24) || v.Color < 1 || v.Color > 10 {
-			return nil, nil, errors.New("bad friend")
+			return nil, errors.New("bad friend")
 		}
 	}
-	return b, key, nil
+	return b, nil
 }
 
 func (b *Book) Snapshot() Profile {
