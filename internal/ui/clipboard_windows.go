@@ -25,6 +25,7 @@ func writeClipboard(text string) error {
 	}
 	defer clear(wide)
 	var buf bytes.Buffer
+	buf.Write([]byte{0xff, 0xfe}) // Signal UTF-16LE even for short non-ASCII selections.
 	if binary.Write(&buf, binary.LittleEndian, wide[:len(wide)-1]) != nil {
 		return errClipboard
 	}

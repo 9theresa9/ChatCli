@@ -86,7 +86,7 @@ func parseCode(text string) (string, string, string, bool) {
 	prefix := ""
 	if !strings.HasPrefix(text, "[code ") {
 		i := strings.Index(text, ": [code ")
-		if i < 0 {
+		if i <= 0 || i > 96 || len([]rune(text[:i])) > 24 || strings.Contains(text[:i], ": ") {
 			return "", "", "", false
 		}
 		prefix, text = text[:i+2], text[i+2:]

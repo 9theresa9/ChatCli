@@ -161,6 +161,7 @@ func (m *model) contactsView() tea.View {
 			}
 			label = ansi.Truncate(contactName(p), max(3, width-2-len(detail)), "...") + detail + "  " + p.Preview
 		}
+		label = ansi.Truncate(label, max(1, width-2), "")
 		if i == m.contactIndex {
 			label = paint(m.plain, sky, "> "+label)
 		} else {
