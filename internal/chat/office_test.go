@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/9theresa9/ChatCli/internal/history"
+	"github.com/9theresa9/ChatCli/internal/mailbox"
 	"github.com/9theresa9/ChatCli/internal/network"
 )
 
@@ -118,5 +120,20 @@ func TestRememberedP2P(t *testing.T) {
 	a = open(da, "mock-ap")
 	if a.radar != nil || b.Chats()[0].Unread != 1 {
 		t.Fatal("revocation")
+	}
+}
+
+func TestLegacyRelayRoute(t *testing.T) {
+	var c consent
+	if err := json.Unmarshal([]byte(`{"Helper":"first","Ready":true}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.route("a", "b") != mailbox.RouteTag("a", "b", "first") || c.Second != "" || !c.uses("first") || c.uses("second") {
+		t.Fatal("legacy grant")
+	}
+	one := c.route("a", "b")
+	c.Second = "second"
+	if c.route("a", "b") == one || c.route("a", "b") == mailbox.RouteTag("a", "b", "second") {
+		t.Fatal("subset accepted")
 	}
 }

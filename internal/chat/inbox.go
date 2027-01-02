@@ -214,7 +214,7 @@ func (n *Client) forgetPrivate(id string) error {
 			return e
 		}
 		for partner, sub := range n.office.subs {
-			if partner == id || sub.Helper == id {
+			if partner == id || sub.uses(id) {
 				if e := tx.Remove(relayKey + partner); e != nil {
 					return e
 				}
@@ -234,7 +234,7 @@ func (n *Client) forgetPrivate(id string) error {
 		return e
 	}
 	for partner, sub := range n.office.subs {
-		if partner == id || sub.Helper == id {
+		if partner == id || sub.uses(id) {
 			n.office.replace(partner, consent{})
 			n.boxes[partner].ClearMailPreview()
 		}

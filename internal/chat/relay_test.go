@@ -13,6 +13,15 @@ import (
 
 func connectRelay(t *testing.T, a, b *Client) {
 	t.Helper()
+	// A restarted device keeps its ID. Local shutdown does not guarantee
+	// that its peer has removed the previous session yet. Wait for that
+	// teardown before dialing once, as activate rejects duplicate IDs.
+	id := a.Self()
+	eventuallyRoom(t, func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.sessions[id] == nil
+	})
 	a.SelectPeer("")
 	a.Trust(b.Self(), "Peer")
 	b.Trust(a.Self(), "Peer")
@@ -154,5 +163,114 @@ func TestRelayWindow(t *testing.T) {
 	rows, _, e = a.outgoing(id, 64, &c)
 	if e != nil || len(rows) != 1 || rows[0].Number != 65 {
 		t.Fatal("after compaction", e)
+	}
+}
+
+func TestRedundantRelay(t *testing.T) {
+	da, db := t.TempDir(), t.TempDir()
+	a, b := mailNode(t, da, "A"), mailNode(t, db, "B")
+	h, k := mailNode(t, t.TempDir(), "first"), mailNode(t, t.TempDir(), "second")
+	aid, bid, hid, kid := a.Self(), b.Self(), h.Self(), k.Self()
+	for _, helper := range []*Client{h, k} {
+		connectRelay(t, a, helper)
+		connectRelay(t, b, helper)
+	}
+	connectRelay(t, a, b)
+	if !a.SelectPeer(bid) || !b.SelectPeer(aid) {
+		t.Fatal("select")
+	}
+	for _, ids := range [][]string{{hid, hid}, {hid, bid}, {hid, "unknown"}, {hid, kid, hid}} {
+		if strings.Contains(a.Relay(append([]string{"via"}, ids...)), "requested") {
+			t.Fatal("invalid helper set")
+		}
+	}
+	if !strings.Contains(a.Relay([]string{"via", hid, kid}), "requested") || !strings.Contains(b.Relay([]string{"via", hid}), "requested") {
+		t.Fatal("request")
+	}
+	if err := a.negotiate(bid, b.office.advertise(aid)); err != nil || !strings.Contains(a.RelayHint(), "Waiting") {
+		t.Fatal("accepted an unintended subset", err)
+	}
+	b.Relay([]string{"off"})
+	if !strings.Contains(b.Relay([]string{"via", kid, hid}), "requested") {
+		t.Fatal("second request")
+	}
+	eventuallyRoom(t, func() bool {
+		return strings.HasPrefix(a.RelayHint(), "Relay enabled") && strings.HasPrefix(b.RelayHint(), "Relay enabled")
+	})
+	allow := []string{"allow", aid, bid}
+	usage := []string{"usage", aid, bid}
+	if !strings.Contains(h.Relay(allow), "carry") {
+		t.Fatal("primary permission")
+	}
+	checkRoom(t, b.Shutdown())
+	eventuallyRoom(t, func() bool { return !a.connected(bid) })
+	if msg := a.Send("offline"); msg != "" {
+		t.Fatal(msg)
+	}
+	file := filepath.Join(t.TempDir(), "attachment.bin")
+	checkRoom(t, os.WriteFile(file, []byte("immutable snapshot"), 0600))
+	load, err := a.Transfers().Prepare(file)
+	checkRoom(t, err)
+	load()
+	a.Transfers().Confirm()
+	checkRoom(t, os.Remove(file))
+	eventuallyRoom(t, func() bool {
+		return strings.Contains(a.Relay(nil), "2 awaiting replication") && strings.Contains(h.Relay(usage), "A → B: 2/128")
+	})
+	if strings.Contains(k.Relay(usage), "/128") {
+		t.Fatal("unauthorized helper")
+	}
+	checkRoom(t, a.Shutdown())
+
+	// The second helper becomes available on its own after a restart. No
+	// plaintext file or direct connection to the recipient remains.
+	if !strings.Contains(k.Relay(allow), "carry") {
+		t.Fatal("second permission")
+	}
+	a = mailNode(t, da, "A")
+	connectRelay(t, a, k)
+	if !a.SelectPeer(bid) {
+		t.Fatal("select")
+	}
+	eventuallyRoom(t, func() bool {
+		return strings.Contains(a.Relay(nil), "0 awaiting replication") && strings.Contains(k.Relay(usage), "A → B: 2/128")
+	})
+	checkRoom(t, a.Shutdown())
+	b = mailNode(t, db, "B")
+	connectRelay(t, b, k)
+	if !b.SelectPeer(aid) {
+		t.Fatal("select")
+	}
+	eventuallyRoom(t, func() bool { return len(b.Recent(10)) == 1 && b.Transfers().Incoming() })
+	b.Transfers().Answer(1, true)
+	eventuallyRoom(t, func() bool {
+		return strings.Contains(k.Relay(usage), "B → A: 2/128") && strings.Contains(k.Relay(usage), "A → B: 0/128")
+	})
+	if b.Recent(1)[0].Text != "offline" || !strings.Contains(b.Transfers().Catalog("/files", "", true), "#1 ") {
+		t.Fatal("missing content")
+	}
+	checkRoom(t, b.Shutdown())
+
+	// Signed receipts on K must retire H's redundant copies even though B
+	// never met H again. The cleanup obligation survives a restart.
+	a = mailNode(t, da, "A")
+	connectRelay(t, a, k)
+	if !a.SelectPeer(bid) {
+		t.Fatal("select")
+	}
+	eventuallyRoom(t, func() bool {
+		return a.Recent(1)[0].State == "Delivered" && strings.Contains(a.Relay(nil), "2 awaiting cleanup") && strings.Contains(k.Relay(usage), "B → A: 0/128")
+	})
+	checkRoom(t, a.Shutdown())
+	a = mailNode(t, da, "A")
+	connectRelay(t, a, h)
+	if !a.SelectPeer(bid) {
+		t.Fatal("select")
+	}
+	eventuallyRoom(t, func() bool {
+		return strings.Contains(h.Relay(usage), "A → B: 0/128") && strings.Contains(a.Relay(nil), "0 awaiting cleanup")
+	})
+	if a.Forget(max(hid, kid)) != "Removed" || a.office.advertise(bid) != nil {
+		t.Fatal("forgetting secondary retained grant")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/9theresa9/ChatCli/internal/mailbox"
@@ -37,7 +38,7 @@ func TestMailboxAttachmentDecisionReplay(t *testing.T) {
 		sub := &subscription{ctx: t.Context(), consent: consent{Keys: keys}}
 		n.office.mu.Lock()
 		defer n.office.mu.Unlock()
-		return exchange{sub, peer.Self(), n.Self(), n.office.key, n.office.links[helper.Self()], nil}
+		return exchange{sub, peer.Self(), n.Self(), n.office.key, n.office.links[helper.Self()], nil, n.vault}
 
 	}
 	sender, receiver := side(a, b), side(b, a)
@@ -124,5 +125,32 @@ func TestMailboxAttachmentDecisionReplay(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal("unexpected archive", err)
+	}
+}
+
+type fullHelper struct {
+	relayTransport
+	first string
+}
+
+func (h *fullHelper) Do(_ context.Context, _, op string, _ mailbox.Item) ([]mailbox.Item, error) {
+	if h.first == "" {
+		h.first = op
+	}
+	return nil, mailbox.ErrFull
+}
+
+func TestFullHelperWithdrawsFirst(t *testing.T) {
+	n := mailNode(t, t.TempDir(), "sender")
+	h := &fullHelper{}
+	x := exchange{subscription: &subscription{ctx: t.Context(), slot: 2}, link: h, vault: n.vault}
+	until := time.Now().Add(time.Hour).Unix()
+	for range 8 {
+		x.Copies = append(x.Copies, replica{Kind: "done", ID: randomID(), Copies: 1, Expiry: until})
+	}
+	x.Copies = append(x.Copies, replica{Kind: "text", ID: randomID(), Copies: 2, Done: true, Expiry: until})
+	_ = x.syncCopies(false)
+	if h.first != "withdraw" {
+		t.Fatal("cleanup starved", h.first)
 	}
 }

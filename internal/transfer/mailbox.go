@@ -12,11 +12,30 @@ import (
 // Snapshot the immutable archived outbound file only when a confirmed,
 // post-consent offer has not yet been durably hosted.
 func (h *Hub) MailUpload(first int) (Packet, []byte, error) {
+	return h.MailReplica(first, "")
+}
+
+// MailReplica can retry an already hosted file only for its exact queue
+// entry. An absent ID requests a first upload. A busy job returns its
+// offer without bytes so the caller can defer, not cancel, replication.
+func (h *Hub) MailReplica(first int, id string) (Packet, []byte, error) {
 	h.mu.Lock()
 	j := h.outgoing()
-	if !h.durable() || j == nil || !j.confirmed || j.number <= first || j.clearFailed || j.uploading || len(j.peers) > 0 || j.hosted != 0 || time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour {
+	if !h.durable() || j == nil || !j.confirmed || j.number <= first || j.clearFailed || j.offer.Size > Limit ||
+		id != "" && j.offer.ID != id || id == "" && j.hosted != 0 {
 		h.mu.Unlock()
 		return Packet{}, nil, nil
+	}
+	// The queue age limits new uploads. Previously hosted copies have
+	// their own signed expiration and remain live until then.
+	old := time.Since(time.UnixMilli(j.created)) >= 7*24*time.Hour
+	if j.uploading || len(j.peers) > 0 || old {
+		p := j.offer
+		if old && id == "" {
+			p = Packet{}
+		}
+		h.mu.Unlock()
+		return p, nil, nil
 	}
 	j.uploading = true
 	offer, number, scope := j.offer, j.number, h.scope
@@ -35,6 +54,16 @@ func (h *Hub) MailUpload(first int) (Packet, []byte, error) {
 	}
 	return offer, data, e
 }
+
+// MailPending reports whether the same signed invitation is still live.
+// A direct delivery or local cancellation also retires relay copies.
+func (h *Hub) MailPending(id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	j := h.outgoing()
+	return h.durable() && j != nil && j.confirmed && !j.clearFailed && j.offer.ID == id
+}
+
 func (h *Hub) MailResult(id, state string, expiry int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

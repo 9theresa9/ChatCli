@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/9theresa9/ChatCli/internal/history"
 	"github.com/libp2p/go-libp2p/core/crypto"
@@ -161,5 +162,57 @@ func TestBoundedRelayReply(t *testing.T) {
 		if (n > maxItems) != (err != nil) || len(r.Items) > maxItems {
 			t.Fatal(n, err)
 		}
+	}
+}
+
+func TestRelayWithdrawalAndUsage(t *testing.T) {
+	vault, err := history.Create(filepath.Join(t.TempDir(), "test.db"), []byte("test passphrase"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vault.Close()
+	a, signer := actor(t)
+	b, _ := actor(t)
+	c, _ := actor(t)
+	if err = vault.Update(func(tx *history.Tx) error { return Permit(tx, a, b, true) }); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := Keys{Remote: keys.Public}
+	until := time.Now().Add(time.Hour).Unix()
+	item, err := sender.SealUntil(signer, a, b, strings.Repeat("a", 64), []byte("sealed"), nil, until)
+	if err != nil || item.Expiry != until || !item.Verify(a, b) {
+		t.Fatal("expiry signature", err)
+	}
+	if _, err = sender.SealUntil(signer, a, b, item.ID, nil, nil, 0); !errors.Is(err, ErrInvalid) {
+		t.Fatal("expired")
+	}
+	if _, err = exchange(vault, a, b, "put", item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = exchange(vault, c, b, "withdraw", item); !errors.Is(err, ErrInvalid) {
+		t.Fatal("unrelated actor")
+	}
+	if _, err = exchange(vault, b, a, "withdraw", item); err != nil {
+		t.Fatal(err)
+	}
+	u, err := Usage(vault, a, b)
+	if err != nil || !strings.HasPrefix(u[0], "1/128") || !strings.HasPrefix(u[1], "0/128") {
+		t.Fatal(u, err)
+	}
+	for range 2 {
+		if _, err = exchange(vault, a, b, "withdraw", Item{ID: item.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, err = Usage(vault, a, b)
+	if err != nil || !strings.HasPrefix(u[0], "0/128") {
+		t.Fatal(u, err)
+	}
+	if _, err = Usage(vault, b, c); !errors.Is(err, ErrInvalid) {
+		t.Fatal("unapproved pair")
 	}
 }

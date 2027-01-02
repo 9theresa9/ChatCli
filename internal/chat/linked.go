@@ -20,12 +20,13 @@ type syncRef struct {
 	Source  string `json:",omitempty"`
 }
 type mirrorPage struct {
-	Skip          bool
-	Have, Index   uint64
-	Ref           syncRef
-	Text, State   string
-	Sent, Deleted bool
-	At            int64
+	Skip                     bool
+	Have, Index              uint64
+	Ref                      syncRef
+	Text, State              string
+	Sent, Deleted            bool
+	Edited, Recalled, Hidden bool `json:",omitempty"`
+	At                       int64
 }
 
 func journal(tx *history.Tx, ref syncRef) error {
@@ -131,6 +132,7 @@ func mirrorOut(tx *history.Tx, id string, peer *mirrorPage, n *Client) (*mirrorP
 	}
 	m.Text, m.At, m.Sent, m.State, m.Deleted = row.Text, row.At, row.Sent, row.State, row.Deleted || row.Hidden
 	m.Ref.Digest = row.ID
+	m.Edited, m.Recalled, m.Hidden = row.Edited, row.Recalled, row.Hidden
 	return &m, nil
 }
 func acceptMirror(tx *history.Tx, id string, m *mirrorPage, save func() error) error {
@@ -185,7 +187,7 @@ func (n *Client) acceptCopy(id string, m *mirrorPage) error {
 				removed = !row.Deleted
 				return n.erasePrivate(tx, ref.Peer, ref.Number)
 			}
-			if !m.Deleted && !textsafe.Printable(m.Text, 4096) || m.State != "" && !textsafe.Printable(m.State, 20) {
+			if m.At < 0 || m.At >= 253402300800000 || m.Hidden && !m.Deleted || !m.Deleted && !textsafe.Printable(m.Text, 4096) || m.State != "" && !textsafe.Printable(m.State, 20) {
 				return denied
 			}
 			key := mirrorKey(id, ref)
@@ -211,13 +213,25 @@ func (n *Client) acceptCopy(id string, m *mirrorPage) error {
 			if _, e = tx.Get(k, &old); e != nil {
 				return e
 			}
+			if old.Origin != "" && (old.Origin != id || old.Page.Ref.Digest != ref.Digest) {
+				return denied
+			}
 			if old.Page.Deleted {
+				// Never restore a local tombstone. Only a matching tombstone
+				// from this source confirms the queued deletion.
+				if old.Removing && m.Deleted {
+					old.Removing = false
+					return tx.Put(k, old)
+				}
 				return nil
 			}
-			if m.Deleted {
-				m.Text = ""
+			page := *m
+			if page.Deleted {
+				page.Text = ""
+			} else if page.Recalled {
+				page.Text = recalled
 			}
-			return tx.Put(k, copyRow{id, *m})
+			return tx.Put(k, copyRow{Origin: id, Page: page})
 		})
 	})
 	if err == nil && removed {
@@ -227,8 +241,9 @@ func (n *Client) acceptCopy(id string, m *mirrorPage) error {
 }
 
 type copyRow struct {
-	Origin string
-	Page   mirrorPage
+	Origin   string
+	Page     mirrorPage
+	Removing bool `json:",omitempty"`
 }
 
 func (n *Client) Copies(end int, remove bool) (string, error) {
@@ -273,6 +288,7 @@ func (n *Client) Copies(end int, remove bool) (string, error) {
 				}
 				row.Page.Text = ""
 				row.Page.Deleted = true
+				row.Removing = true
 				if e := tx.Put(key, row); e != nil {
 					return e
 				}

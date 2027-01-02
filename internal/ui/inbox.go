@@ -43,6 +43,15 @@ func (u *console) privateCommand(line string) (string, bool) {
 		return text, true
 	}
 	switch f[0] {
+	case "/timeline":
+		page := 1
+		if len(f) == 2 {
+			page, _ = strconv.Atoi(f[1])
+		}
+		if len(f) > 2 || page <= 0 {
+			return "/timeline [page]", true
+		}
+		return result(u.Timeline(u.Focus(), page)), true
 	case "/relay":
 		return u.Relay(f[1:]), true
 	case "/remember":
@@ -222,7 +231,7 @@ func (m *model) inboxCommand(line string) bool {
 	if contact && m.Focus() != "" {
 		m.contactPage = contactThread
 	}
-	if cmd == "/unread" || cmd == "/mirror" || cmd == "/stars" || cmd == "/thread" || cmd == "/history" || cmd == "/earlier" || cmd == "/tail" {
+	if cmd == "/timeline" || cmd == "/unread" || cmd == "/mirror" || cmd == "/stars" || cmd == "/thread" || cmd == "/history" || cmd == "/earlier" || cmd == "/tail" {
 		m.overlay = result
 		return true
 	}
