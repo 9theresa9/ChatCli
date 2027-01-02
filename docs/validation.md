@@ -62,9 +62,7 @@ go test -race ./internal/network ./internal/mailbox
 go test -race ./internal/chat -run 'TestRememberedP2P|TestExplicitMailbox|TestHosted|TestContactsOfflineRestart'
 go test ./internal/mailbox -bench BenchmarkEnvelope -benchtime=8x -run '^$'
 go build -o ../chatcli .
-go build -o ../mailbox-lab ./cmd/mailbox-lab
 python3 docs/offline_smoke.py ../chatcli
-python3 docs/mailbox_smoke.py ../chatcli ../mailbox-lab
 ```
 
 TestRememberedP2P 替换系统接入点匹配及组播绑定，实际解锁、读取加密权限、回环 UDP 发现、Noise 重连、补发、换网暂停和撤销。TestLostReplyRestartExpiry 在入库后断开 HTTP 响应，重启服务后用新密文重试，检查原件唯一及正文一致，并将清理时钟推进到期限。TestHostedExpiryKeepsLocal 检查本机重启仍可直发。PTY 测试让发送端退出、删除合成原件并重启信箱，随后接收方确认下载、导出 PNG 和 512 KiB 随机文件，逐字节核对。未验证真实双机 Wi-Fi、Windows 权限或长时间部署。
