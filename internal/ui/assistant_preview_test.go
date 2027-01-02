@@ -48,6 +48,9 @@ func TestAssistantScopeAndRedaction(t *testing.T) {
 			t.Fatal(status)
 		}
 	}
+	if _, ok := parseAIRequest([]string{"polish", "last:1", "other text"}); ok {
+		t.Fatal("ambiguous polish request")
+	}
 	for _, cmd := range []string{"ask", "translate #2", "review #0", "meeting last:21", "find #2-1 x", "unread bad", "preview review #1-21", "test", "test confirm openai"} {
 		if run, _ := u.prepareAI("/ai "+cmd, "peer", h); run != nil || h.reads != reads {
 			t.Fatal(cmd)

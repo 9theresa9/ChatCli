@@ -42,6 +42,7 @@ func parseAIRequest(args []string) (aiRequest, bool) {
 		req.limit = 1
 	}
 	args = args[1:]
+	original := len(args)
 	if len(args) > 0 {
 		switch a := args[0]; {
 		case strings.HasPrefix(a, "last:"):
@@ -75,7 +76,7 @@ func parseAIRequest(args []string) (aiRequest, bool) {
 		}
 	case "polish":
 		if len(args) > 0 {
-			if req.start != 0 || req.limit != 1 {
+			if len(args) != original {
 				return req, false
 			}
 			req.limit = 0
